@@ -25,6 +25,8 @@ Later pushes to the branch you connected go live by themselves. They never overw
 - **Forgotten PIN**: the customer messages you from their own number, and you make a new PIN under **Customers**.
 - **Stock**: leave empty if you don't count it. Online orders lower the count, counter sales don't.
 - **Low stock** shows at the top of admin for counted products with 5 or fewer left.
+- **Paid**: tick it on an order when it is delivered *and* you have the money. Customers can't cancel orders or delete accounts; only you can cancel an order.
+- **Changing orders**: customers can change an order for 10 minutes. Change the time or switch it off under **Orders**. It locks once you confirm money.
 - **Closing the shop**: the button under **Orders** stops new orders and shows customers your message.
 - **New order sound**: turn it on under **Orders** each time you open admin, and keep that page open. It checks every 20 seconds.
 - **UPI in advance**: the customer gets a QR code with the amount. The site can't see your bank, so check your UPI app

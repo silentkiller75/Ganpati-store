@@ -160,7 +160,7 @@ dd{font-weight:700}
 .order ul li{display:flex;justify-content:space-between;gap:1rem;padding:.2rem 0}
 .order .total b{font-size:1.35rem}
 .status{font-weight:700;border-radius:.5rem;padding:.1rem .6rem;background:#e7eef6}
-.status.packed{background:#fff3d6}.status.done{background:var(--mint);color:var(--green);border:0;margin:0;max-width:none;box-shadow:none}.status.cancelled{background:#f0efea;color:var(--soft)}
+.status.done{background:var(--mint);color:var(--green);border:0;margin:0;max-width:none;box-shadow:none}.status.cancelled{background:#f0efea;color:var(--soft)}
 footer dl{grid-template-columns:repeat(auto-fit,minmax(14rem,1fr))}
 .delivery{color:var(--soft);margin-top:.15rem}
 
@@ -182,10 +182,10 @@ footer dl{grid-template-columns:repeat(auto-fit,minmax(14rem,1fr))}
 .how{margin-top:.6rem}
 .how div{display:grid;grid-template-columns:6rem minmax(0,1fr);gap:.5rem}
 .how dd{font-weight:400;overflow-wrap:anywhere}
-.status.sent{background:#e3e9fb}
 #install{margin-top:2rem}
 #pay{border:0;border-radius:1.25rem;padding:1.5rem;width:min(24rem,calc(100vw - 1.5rem));max-height:calc(100dvh - 1.5rem);color:inherit;background:var(--card)}
 #pay::backdrop{background:#0c274080}
 .qr{max-width:15rem;margin:.5rem auto}
 .qr svg{width:100%;height:auto}
 .upi{display:flex;justify-content:space-between;align-items:center;gap:1rem;margin:.4rem 0;overflow-wrap:anywhere}
+.sample a{font-weight:700}

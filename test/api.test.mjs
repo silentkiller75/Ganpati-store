@@ -12,7 +12,7 @@ const server = spawn("node", ["node_modules/wrangler/bin/wrangler.js", "dev", "-
 class Browser {
   jar = {};
   async go(method, path, body, headers = {}) {
-    if (method === "POST" && path === "/api/orders") body = { deliver: false, pay: "cod", ...body };
+    if (/^\/api\/orders/.test(path) && body) body = { deliver: false, pay: "cod", ...body };
     const res = await fetch(BASE + path, { method, headers: { "x-store": "1", cookie: Object.entries(this.jar).map((e) => e.join("=")).join("; "), ...headers },
       body: body === undefined ? undefined : body instanceof Uint8Array ? body : JSON.stringify(body) });
     for (const c of res.headers.getSetCookie()) { const [k, v] = c.split(";")[0].split("="); v ? (this.jar[k] = v) : delete this.jar[k]; this.last = c; }
@@ -64,7 +64,7 @@ try {
   await test("one customer cannot see or cancel another's order", async () => {
     assert.equal((await a.go("GET", "/api/orders")).orders.length, 1);
     assert.equal((await b.go("GET", "/api/orders")).orders.length, 0);
-    assert.equal((await b.go("POST", `/api/orders/${no}/cancel`, {})).status, 404);
+    assert.equal((await b.go("PUT", `/api/orders/${no}`, { items: [{ id: P[0].id, qty: 1 }] })).status, 404);
     assert.equal((await a.go("GET", "/api/orders")).orders[0].status, "new");
   });
   await test("customers and guests cannot reach admin", async () => {
@@ -94,16 +94,48 @@ try {
     assert.deepEqual(rs.map((r) => r.status).sort(), [200, 200, 200, 409, 409]);
     assert.equal(await stockOf(P[0].id), 0);
   });
-  await test("cancelling returns stock exactly once", async () => {
-    const mine = (await b.go("GET", "/api/orders")).orders[0] || (await a.go("GET", "/api/orders")).orders[0];
-    const who = (await b.go("GET", "/api/orders")).orders.length ? b : a;
-    await Promise.all([who.go("POST", `/api/orders/${mine.no}/cancel`, {}), who.go("POST", `/api/orders/${mine.no}/cancel`, {})]);
+  await test("only the owner can cancel, and stock returns exactly once", async () => {
+    const mine = (await admin.go("GET", "/api/admin/orders")).orders[0], who = mine.phone === "9876543210" ? a : b;
+    assert.equal((await who.go("POST", `/api/orders/${mine.no}/cancel`, {})).status, 404);
+    assert.equal((await who.go("DELETE", `/api/orders/${mine.no}`)).status, 404);
+    await Promise.all([1, 2].map(() => admin.go("PUT", "/api/admin/orders/" + mine.no, { status: "cancelled" })));
     await admin.go("PUT", "/api/admin/orders/" + mine.no, { status: "cancelled" });
     assert.equal(await stockOf(P[0].id), 1);
   });
-  await test("a packed order can't be cancelled by the customer", async () => {
-    await admin.go("PUT", "/api/admin/orders/" + no, { status: "packed" });
-    assert.equal((await a.go("POST", `/api/orders/${no}/cancel`, {})).status, 409);
+  await test("changing an order: stock and total follow, others can't, and it can't be emptied", async () => {
+    const id = P[8].id, other = P[9].id, base = (await admin.go("GET", "/api/admin/all")).products.find((p) => p.id === id);
+    await admin.go("PUT", "/api/admin/products/" + id, { ...base, stock: 5 });
+    const { order } = await b.go("POST", "/api/orders", { items: [{ id, qty: 3 }] }), at = "/api/orders/" + order.no;
+    assert.ok(order.editFor > 500 && order.editFor <= 600);
+    assert.equal((await b.go("PUT", at, { items: [{ id, qty: 6 }] })).status, 409);
+    assert.equal(await stockOf(id), 2);
+    const r = await b.go("PUT", at, { items: [{ id, qty: 5 }, { id: other, qty: 1 }] });
+    assert.equal(r.status, 200);
+    assert.equal(r.order.total, base.price * 5 + P[9].price);
+    assert.equal(await stockOf(id), 0);
+    await Promise.all([1, 2, 1, 2].map((qty) => b.go("PUT", at, { items: [{ id, qty }] })));
+    const now = (await b.go("GET", "/api/orders")).orders.find((o) => o.no === order.no);
+    assert.equal(await stockOf(id) + now.items[0].qty, 5);
+    assert.ok(now.edited);
+    assert.equal((await a.go("PUT", at, { items: [{ id, qty: 1 }] })).status, 404);
+    assert.equal((await b.go("PUT", at, { items: [], note: "nothing" })).status, 400);
+    // Off, confirmed money and Paid each lock it.
+    const locked = async () => assert.equal((await b.go("PUT", at, { items: [{ id, qty: 1 }] })).status, 409);
+    assert.equal((await b.go("PUT", "/api/admin/edits", { on: true, minutes: 9 })).status, 401);
+    assert.equal((await admin.go("PUT", "/api/admin/edits", { on: true, minutes: 0 })).status, 400);
+    await admin.go("PUT", "/api/admin/edits", { on: false, minutes: 10 }); await locked();
+    await admin.go("PUT", "/api/admin/edits", { on: true, minutes: 10 });
+    await admin.go("PUT", "/api/admin/orders/" + order.no, { paid: true }); await locked();
+    await admin.go("PUT", "/api/admin/orders/" + order.no, { paid: false });
+    await admin.go("PUT", "/api/admin/orders/" + order.no, { status: "done" }); await locked();
+    assert.equal(await stockOf(id) + now.items[0].qty, 5);
+  });
+  await test("unpaid list and amount to collect", async () => {
+    const all = (await admin.go("GET", "/api/admin/orders")).orders, r = await admin.go("GET", "/api/admin/orders?show=open"), want = all.filter((o) => o.status === "new");
+    assert.deepEqual(r.orders.map((o) => o.no), want.map((o) => o.no));
+    assert.equal(r.open.n, want.length);
+    assert.equal(Math.round(r.open.owed), Math.round(want.reduce((s, o) => s + o.total, 0)));
+    assert.equal((await admin.go("PUT", "/api/admin/orders/" + no, { status: "packed" })).status, 400);
   });
   await test("pictures: only JPEG, then served", async () => {
     assert.equal((await admin.go("POST", "/api/admin/image", new TextEncoder().encode("<svg onload=alert(1)>"))).status, 400);
@@ -183,7 +215,7 @@ try {
     assert.equal((await admin.go("GET", "/api/admin/latest")).no, live[0].no);
   });
   await test("new admin pages are closed to customers", async () => {
-    for (const [m, p] of [["GET", "report?period=today"], ["GET", "latest"], ["GET", "customers"], ["PUT", "customers/x"], ["PUT", "open"]])
+    for (const [m, p] of [["GET", "report?period=today"], ["GET", "latest"], ["GET", "customers"], ["PUT", "customers/x"], ["PUT", "open"], ["PUT", "edits"]])
       assert.equal((await a.go(m, "/api/admin/" + p, m === "GET" ? undefined : {})).status, 401, p);
   });
   await test("PIN guessing is locked after 5 tries, even with the right PIN", async () => {
@@ -200,13 +232,14 @@ try {
     assert.equal((await a.go("POST", "/api/pin", { old: pin, pin: "640291" })).status, 200);
     assert.equal((await a.go("GET", "/api/me")).user.name, "Asha");
   });
-  await test("log out and delete account", async () => {
+  await test("log out works, and nobody can delete an account", async () => {
     const old = { ...a.jar };
     await a.go("POST", "/api/logout", {});
     a.jar = old;
     assert.equal((await a.go("GET", "/api/me")).user, null);
-    assert.equal((await b.go("DELETE", "/api/me")).status, 200);
-    assert.ok(!(await admin.go("GET", "/api/admin/orders")).orders.some((o) => o.phone === "9123456780"));
+    assert.equal((await b.go("DELETE", "/api/me")).status, 404);
+    assert.equal((await b.go("GET", "/api/me")).user.name, "Bala");
+    assert.ok((await admin.go("GET", "/api/admin/orders")).orders.some((o) => o.phone === "9123456780"));
   });
   await test("admin password guessing is locked", async () => {
     const rs = [];

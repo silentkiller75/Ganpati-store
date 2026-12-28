@@ -2,7 +2,7 @@
 // The server checks the admin login on every request; nothing here is what keeps others out.
 {
   const view = $("view");
-  let data = null, tab = "orders", orders = [], picked = new Set(), find = "", inCategory = "", only = "", editing = null, latest = null, people = [], period = "week";
+  let data = null, tab = "orders", orders = [], picked = new Set(), find = "", inCategory = "", only = "", editing = null, latest = null, people = [], period = "week", show = "", open = { n: 0, owed: 0 }, edits = new Map();
   const cat = (id) => data.categories.find((c) => c.id === id)?.name || "";
   const percent = (p) => Math.round(((p.mrp - p.price) / p.mrp) * 100);
   const discounted = (mrp, off) => (off > 0 ? Math.min(mrp, Math.max(1, Math.round((mrp * (100 - off)) / 100))) : mrp);
@@ -42,14 +42,15 @@
   document.addEventListener("visibilitychange", () => { if (!document.hidden && soundOn()) stayAwake(); });
   const check = async () => {
     if (!data) return;
-    let no;
-    try { ({ no } = await api("GET", "/admin/latest")); } catch { return; } // the next check tries again
+    let no, edited;
+    try { ({ no, edited } = await api("GET", "/admin/latest")); } catch { return; } // the next check tries again
     const isNew = latest !== null && no > latest;
-    latest = no;
-    if (!isNew) return;
+    const changed = latest === null ? [] : edited.filter(([n, t]) => edits.get(n) !== t).map(([n]) => n);
+    latest = no; edits = new Map(edited);
+    if (!isNew && !changed.length) return;
     ring();
     if (location.hash !== "#admin") return;
-    message(`New order: ${no}`);
+    message(isNew ? `New order: ${no}` : `Changed by the customer: order ${changed.join(", ")}`);
     await run(reload);
     if (data && tab === "orders" && !busy()) refreshOrders();
   };
@@ -140,7 +141,7 @@
   const dayName = (d) => new Date(d * 864e5).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
   const report = (r) => {
     const sales = r.days.reduce((s, d) => s + d.sales, 0), n = r.days.reduce((s, d) => s + d.orders, 0), whole = (x) => rupees(Math.round(x));
-    const stats = `<dl class="stats"><div><dt>Sales</dt><dd>${whole(sales)}</dd></div><div><dt>Orders</dt><dd>${n}</dd></div><div><dt>Average order</dt><dd>${n ? whole(sales / n) : "–"}</dd></div><div><dt>Cancelled</dt><dd>${r.cancelled}</dd></div></dl>`;
+    const stats = `<dl class="stats"><div><dt>Sales</dt><dd>${whole(sales)}</dd></div><div><dt>Orders</dt><dd>${n}</dd></div><div><dt>Average order</dt><dd>${n ? whole(sales / n) : "–"}</dd></div><div><dt>Not paid yet</dt><dd>${whole(r.unpaid)}</dd></div><div><dt>Cancelled</dt><dd>${r.cancelled}</dd></div></dl>`;
     if (!n) return stats + `<p class="sub">No sales in this period.</p>`;
     const days = Array.from({ length: r.to - r.from }, (_, i) => r.days.find((d) => d.day === r.from + i) || { day: r.from + i, sales: 0, orders: 0 });
     const best = Math.max(...days.map((d) => d.sales)), unit = 10 ** Math.floor(Math.log10(best)), step = [0.25, 0.5, 1, 2, 2.5, 5].map((k) => k * unit).find((k) => k >= 1 && best / k <= 4) || unit * 5, top = Math.ceil(best / step) * step;
@@ -165,31 +166,33 @@
   // ---- orders ----
   const waTo = (phone, words) => `https://wa.me/91${phone}?text=${encodeURIComponent(words).replace(/'/g, "%27")}`;
   const updateText = (o) => {
-    const money = rupees(o.total), what = { new: `we have received your order ${o.no} for ${money}.`, packed: o.address === "" ? `your order ${o.no} is packed and ready to collect.` : `your order ${o.no} is packed and will leave the shop soon.`,
-      sent: `your order ${o.no} is on its way to you.`, done: `your order ${o.no} is complete. Thank you for shopping with us!`, cancelled: `your order ${o.no} has been cancelled.` }[o.status];
+    const money = rupees(o.total), what = { new: `we have received your ${o.edited ? "changed " : ""}order ${o.no} for ${money}.`, done: `your order ${o.no} is delivered and paid. Thank you for shopping with us!`, cancelled: `your order ${o.no} has been cancelled.` }[o.status];
     const ask = o.pay === "upi" && !o.paid && o.status !== "cancelled" && data.shop.upi ? ` Please pay ${money} by UPI to ${data.shop.upi} and send the screenshot here.` : "";
     return `Hello ${o.name}, ${what}${ask}\n- Ganpati Store`;
   };
-  const statuses = (o) => Object.entries(STATUS).filter(([k]) => k !== "sent" || o.address !== "" || o.status === "sent");
-  const orderRow = (o) => `<li class="order" data-no="${o.no}"><div class="order-top"><h2>Order ${o.no}</h2>
-    ${o.status === "cancelled" ? `<span class="status cancelled">Cancelled</span>` : `<select data-o="status" aria-label="Status of order ${o.no}">${statuses(o).map(([k, v]) => `<option value="${k}" ${k === o.status ? "selected" : ""}>${v}</option>`).join("")}</select>`}</div>
+  const orderRow = (o) => `<li class="order" data-no="${o.no}"><div class="order-top"><h2>Order ${o.no}</h2><span class="status ${o.status}">${STATUS[o.status]}</span></div>
     <p>${esc(o.name)}${o.phone ? `, <a href="tel:+91${o.phone}">${o.phone}</a>` : ""}</p><p class="sub">${when(o.created)}</p>
+    ${o.edited ? `<p class="notice"><b>Changed by the customer</b> on ${when(o.edited)}. Use this list, not the first WhatsApp message.</p>` : ""}${Date.now() < o.until ? `<p class="notice">The customer can change this until ${clock(o.until)}. Pack it after that.</p>` : ""}
     <ul>${o.items.map((i) => `<li><span>${esc(i.name)} <span class="size">${esc(i.size)} × ${i.qty}</span></span><b>${rupees(i.price * i.qty)}</b></li>`).join("")}</ul>
     ${o.note ? `<p class="notice">${esc(o.note)}</p>` : ""}<p class="total"><span>Total</span><b>${rupees(o.total)}</b></p>${deliveryLine(o)}${howLines(o)}
-    ${o.pay === "upi" ? (o.status === "cancelled" ? (o.paid ? `<p class="notice">They had paid. Return ${rupees(o.total)} by UPI.</p>` : "") : `<label class="a-tick"><input type="checkbox" data-o="paid" ${o.paid ? "checked" : ""}>Money received in my UPI app</label>`) : ""}
+    ${o.pay === "upi" ? (o.status === "cancelled" ? (o.paid ? `<p class="notice">They had paid. Return ${rupees(o.total)} by UPI.</p>` : "") : o.status === "done" ? "" : `<label class="a-tick"><input type="checkbox" data-o="paid" ${o.paid ? "checked" : ""}>Money received in my UPI app</label>`) : ""}
     ${o.pay === "khata" && (o.status !== "cancelled" || o.noted) ? (o.status === "cancelled" ? `<p class="notice">This was written in Khatabook. Remove ${rupees(o.total)} there.</p>` : `<label class="a-tick"><input type="checkbox" data-o="noted" ${o.noted ? "checked" : ""}>Written in Khatabook</label>`) : ""}
-    ${o.phone || o.pay === "khata" ? `<div class="a-jobs">${o.phone ? `<a class="btn" href="${waTo(o.phone, updateText(o))}" target="_blank" rel="noopener">Send update</a>` : ""}${o.pay === "khata" && !o.noted && o.status !== "cancelled" ? `<button type="button" class="btn" data-a="khata-copy">Copy for Khatabook</button>` : ""}${/^https:/.test(o.khata_link) ? `<a class="btn" href="${esc(o.khata_link)}" target="_blank" rel="noopener">Open Khatabook</a>` : ""}</div>` : ""}</li>`;
+    ${o.status === "cancelled" ? "" : `<label class="a-tick paid"><input type="checkbox" data-o="done" ${o.status === "done" ? "checked" : ""}>Paid (delivered and money received)</label>`}
+    ${o.phone || o.status === "new" ? `<div class="a-jobs">${o.phone ? `<a class="btn" href="${waTo(o.phone, updateText(o))}" target="_blank" rel="noopener">Send update</a>` : ""}${o.pay === "khata" && !o.noted && o.status !== "cancelled" ? `<button type="button" class="btn" data-a="khata-copy">Copy for Khatabook</button>` : ""}${/^https:/.test(o.khata_link) ? `<a class="btn" href="${esc(o.khata_link)}" target="_blank" rel="noopener">Open Khatabook</a>` : ""}${o.status === "new" ? `<button type="button" class="btn danger" data-a="cancel-order">Cancel order</button>` : ""}</div>` : ""}</li>`;
   const openBar = () => data.shop.closed ? `<div class="a-bar shut"><span class="dot"></span><b>Shop is closed. No new orders.</b><button type="button" class="btn main" data-a="open">Open the shop</button></div>`
     : `<div class="a-bar"><span class="dot"></span><b>Shop is open</b><input id="a-closed" maxlength="120" placeholder="Message, like: Opens at 7 am" aria-label="Message to show while closed"><button type="button" class="btn" data-a="shut">Close the shop</button></div>`;
   const drawOrders = (more) => {
-    const open = orders.filter((o) => o.status === "new").length, khata = orders.filter((o) => o.pay === "khata" && !o.noted && o.status !== "cancelled").length;
+    const khata = orders.filter((o) => o.pay === "khata" && !o.noted && o.status !== "cancelled").length;
     body(`${openBar()}<div class="a-bar"><button type="button" class="btn" data-a="sound">${soundOn() ? "Turn sound off" : "Turn on new order sound"}</button><span class="sub">${soundOn() ? "Rings for new orders while this page stays open." : "Off. Tap to hear a ring for each new order."}</span></div>
-      <p class="sub">${orders.length ? `${open} waiting to be packed.${khata ? ` ${khata} to write in Khatabook.` : ""}` : "No orders yet. They appear here as customers place them."}</p><ul class="orders">${orders.map(orderRow).join("")}</ul>
+      <div class="a-bar"><label class="a-tick"><input type="checkbox" id="a-edits" ${data.shop.edit_on ? "checked" : ""}>Customers can change an order for</label><input id="a-minutes" type="number" min="1" max="1440" step="1" inputmode="numeric" value="${data.shop.edit_minutes}" aria-label="Minutes"><span>minutes after placing it</span></div>
+      <div class="a-tabs" role="group" aria-label="Which orders">${[["", "All orders"], ["open", "Not paid yet"]].map(([k, v]) => `<button type="button" data-a="show" data-v="${k}" aria-pressed="${k === show}">${v}</button>`).join("")}</div>
+      <p class="sub">${open.n ? `${open.n} ${open.n === 1 ? "order" : "orders"} not ticked Paid. ${rupees(open.owed)} still to collect.${khata ? ` ${khata} to write in Khatabook.` : ""}` : orders.length || show ? "Nothing left to collect." : "No orders yet. They appear here as customers place them."}</p><ul class="orders">${orders.map(orderRow).join("")}</ul>
       ${more ? `<button type="button" class="btn" data-a="older">Show older orders</button>` : ""}`);
   };
+  const timed = (list) => list.map((o) => ({ ...o, until: Date.now() + o.editFor * 1000 }));
   const refreshOrders = async () => {
-    const r = await run(() => api("GET", "/admin/orders"));
-    if (r && tab === "orders" && $("a-body")) { orders = r.orders; drawOrders(orders.length === 50); }
+    const want = show, r = await run(() => api("GET", "/admin/orders?show=" + want));
+    if (r && tab === "orders" && want === show && $("a-body")) { orders = timed(r.orders); open = r.open; drawOrders(orders.length === 50); }
   };
   // New orders are noticed by check() above; this also picks up ones that customers cancel.
   setInterval(() => {
@@ -287,6 +290,12 @@
     logout: async () => { await run(() => api("POST", "/admin/logout", {})); data = null; login(); },
     refill: () => { find = ""; inCategory = ""; only = "low"; tab = "products"; frame(); },
     period: (b) => { period = b.dataset.v; screens.report(); },
+    show: (b) => { show = b.dataset.v; refreshOrders(); },
+    "cancel-order": async (b) => {
+      if (!sure(b, "Tap again to cancel")) return;
+      const no = +b.closest("[data-no]").dataset.no;
+      if (await run(async () => { await api("PUT", "/admin/orders/" + no, { status: "cancelled" }); await reload(); }, `Order ${no} cancelled`)) refreshOrders();
+    },
     open: () => setOpen(true),
     shut: () => setOpen(false),
     sound: async () => {
@@ -303,7 +312,7 @@
       const x = await run(() => api("POST", "/admin/reset-pin", { phone: u.phone }));
       if (x) { out.hidden = false; out.innerHTML = `New PIN: <b class="big">${x.pin}</b><br>Send it to ${esc(u.name)} on WhatsApp. They can change it under Account.`; }
     },
-    older: async () => { const r = await run(() => api("GET", "/admin/orders?before=" + orders.at(-1).no)); if (r) { orders.push(...r.orders); drawOrders(r.orders.length === 50); } },
+    older: async () => { const r = await run(() => api("GET", `/admin/orders?show=${show}&before=${orders.at(-1).no}`)); if (r) { orders.push(...timed(r.orders)); drawOrders(r.orders.length === 50); } },
     new: () => openEdit(null),
     edit: (b) => openEdit(data.products.find((p) => p.id === b.closest("[data-id]").dataset.id)),
     close: () => $("edit").close(),
@@ -337,19 +346,28 @@
   });
   on("change", async (e) => {
     const t = e.target;
-    if (t.id === "a-cat") { inCategory = t.value; rows(); }
+    if (t.id === "a-edits" || t.id === "a-minutes") {
+      const on = $("a-edits").checked, minutes = Number($("a-minutes").value);
+      if (await run(async () => { await api("PUT", "/admin/edits", { on, minutes }); await reload(); }, on ? `Customers can change orders for ${minutes} ${minutes === 1 ? "minute" : "minutes"}` : "Customers can't change orders")) refreshOrders();
+      else { $("a-edits").checked = !!data.shop.edit_on; $("a-minutes").value = data.shop.edit_minutes; }
+    }
+    else if (t.id === "a-cat") { inCategory = t.value; rows(); }
     else if (t.id === "a-only") { only = t.value; rows(); }
     else if (t.id === "a-all") { shown().forEach((p) => (t.checked ? picked.add(p.id) : picked.delete(p.id))); rows(); }
     else if (t.dataset.f) changeRow(t);
     else if (t.dataset.u) savePerson(t);
-    else if (t.type === "checkbox" && t.dataset.o) {
+    else if (t.dataset.o === "done") {
+      const no = +t.closest("[data-no]").dataset.no, status = t.checked ? "done" : "new";
+      if (await run(() => api("PUT", "/admin/orders/" + no, { status }), t.checked ? `Order ${no} is paid` : `Order ${no} is not paid`)) {
+        const r = await run(() => api("GET", "/admin/orders?show=open&before=1")); // only the new amount to collect
+        if (r) open = r.open;
+        orders.find((x) => x.no === no).status = status;
+      }
+      if (tab === "orders") drawOrders(orders.length > 0 && orders.length % 50 === 0);
+    } else if (t.type === "checkbox" && t.dataset.o) {
       const o = orders.find((x) => x.no === +t.closest("[data-no]").dataset.no), k = t.dataset.o;
       if (await run(() => api("PUT", "/admin/orders/" + o.no, { [k]: t.checked }), `Order ${o.no} saved`)) o[k] = t.checked ? 1 : 0;
       if (tab === "orders") drawOrders(orders.length % 50 === 0);
-    } else if (t.dataset.o) {
-      const no = t.closest("[data-no]").dataset.no, o = orders.find((x) => x.no === +no);
-      if (await run(() => api("PUT", "/admin/orders/" + no, { status: t.value }), `Order ${no}: ${STATUS[t.value].toLowerCase()}`)) { o.status = t.value; if (o.status === "cancelled") run(reload); }
-      if (tab === "orders") drawOrders(orders.length % 50 === 0 && orders.length > 0);
     } else if (t.dataset.c === "name") { if (t.value.trim()) saveCat(t.closest("[data-id]").dataset.id, { name: t.value }); else screens.categories(); }
     else if (t.dataset.c === "photo" && t.files[0]) { const id = t.closest("[data-id]").dataset.id, image = await run(() => upload(t.files[0])); if (image) saveCat(id, { image }); }
     else if (t.id === "e-file" && t.files[0]) {

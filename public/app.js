@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const KEY = "ganpati-cart-2";
-let DB = { shop: {}, categories: [], products: [] }, byId = new Map(), user = null, justPlaced = null, afterLogin = "", upi = "", orders = [], cartNews = "";
+let DB = { shop: {}, categories: [], products: [] }, byId = new Map(), user = null, justPlaced = null, afterLogin = "", upi = "", orders = [], cartNews = "", editing = null;
 
 // Every request to our server goes through here. Errors come back as readable messages.
 async function api(method, path, body) {
@@ -23,9 +23,15 @@ const inCat = (id) => DB.products.filter((p) => p.cat === id);
 let cart = new Map(), wanted = new Set(), note = "", deliver = true, address = "", pay = "cod";
 try {
   const s = JSON.parse(localStorage.getItem(KEY)) || {};
-  cart = new Map(s.cart || []); wanted = new Set(s.wanted || []); note = s.note || ""; deliver = s.deliver !== false; address = s.address || ""; pay = s.pay || "cod";
+  cart = new Map(s.cart || []); wanted = new Set(s.wanted || []); note = s.note || ""; deliver = s.deliver !== false; address = s.address || ""; pay = s.pay || "cod"; editing = s.editing || null;
 } catch {}
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ cart: [...cart], wanted: [...wanted], note, deliver, address, pay })); } catch {} };
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ cart: [...cart], wanted: [...wanted], note, deliver, address, pay, editing })); } catch {} };
+// editing: the order being changed. The cart shows it meanwhile, and was keeps the customer's own cart.
+function stopEdit() {
+  const s = editing.was;
+  editing = null; cart = new Map(s.cart); wanted = new Set(s.wanted); note = s.note; deliver = s.deliver; address = s.address; pay = s.pay;
+  save();
+}
 const emptyCart = () => { cart.clear(); wanted.clear(); note = ""; save(); };
 // Drops products that are gone, and lowers quantities to what is left.
 function tidyCart() {
@@ -39,6 +45,11 @@ function tidyCart() {
 async function loadShop() {
   DB = await api("GET", "/shop");
   byId = new Map(DB.products.map((p) => [p.id, p]));
+  // What this order already holds is still theirs to keep.
+  for (const [id, q] of editing?.held || []) {
+    const p = byId.get(id);
+    if (p && p.max < 50) { p.max = Math.min(50, p.max + q); if (p.stock === "out") p.stock = "low"; }
+  }
   tidyCart();
   document.querySelectorAll("[data-shop]").forEach((dd) => {
     const key = dd.dataset.shop, value = DB.shop[key];
@@ -86,12 +97,12 @@ const results = (q) => {
 const forDelivery = (o) => o.address !== ""; // "" means the customer collects it
 const deliveryLine = (o) => (DB.shop.delivery && forDelivery(o) ? `<p class="delivery">${esc(DB.shop.delivery)}</p>` : "");
 const PAY = { cod: "Cash on delivery", upi: "UPI in advance", khata: "Udhaar" };
-const payName = (o) => (o.pay === "cod" && !forDelivery(o) ? "Cash at the shop" : PAY[o.pay]) + (o.pay === "upi" && o.no ? (o.paid ? ", paid" : ", not confirmed yet") : "");
+const payName = (o) => (o.pay === "cod" && !forDelivery(o) ? "Cash at the shop" : PAY[o.pay]) + (o.pay === "upi" && o.no ? (o.paid || o.status === "done" ? ", paid" : ", not confirmed yet") : "");
 const payChoices = () => ["cod", ...(DB.shop.upi ? ["upi"] : []), ...(user?.khata ? ["khata"] : [])];
 const howLines = (o) => `<dl class="how">${o.address === null ? "" : `<div><dt>${o.address ? "Deliver to" : "Collect"}</dt><dd>${o.address ? esc(o.address) : "From the shop"}</dd></div>`}<div><dt>Payment</dt><dd>${payName(o)}</dd></div></dl>`;
 const fullNote = () => [wanted.size ? "Please get when in stock: " + [...wanted].map((id) => byId.get(id).name).join(", ") : "", note.trim()].filter(Boolean).join(". ").slice(0, 500);
 const waLink = (o) => {
-  const lines = [o.no ? `Hello Ganpati Store, this is order ${o.no}` + (user ? ` from ${user.name} (${user.phone})` : "") + ":" : "Hello Ganpati Store, my order:",
+  const lines = [o.no ? `Hello Ganpati Store, this is ${o.edited ? "my changed order" : "order"} ${o.no}` + (user ? ` from ${user.name} (${user.phone})` : "") + ":" : "Hello Ganpati Store, my order:",
     ...o.items.map((i) => `- ${i.name}${i.size ? ` (${i.size})` : ""} x ${i.qty}: ${rupees(i.price * i.qty)}`),
     ...(o.items.length ? [`Total: ${rupees(o.total)}`] : []), ...(DB.shop.delivery && forDelivery(o) ? [DB.shop.delivery] : []),
     ...(o.address === null ? [] : [o.address ? "Deliver to: " + o.address : "I will collect it from the shop."]), "Payment: " + payName(o), ...(o.note ? ["Note: " + o.note] : [])];
@@ -107,8 +118,10 @@ const checkout = () => `<fieldset><legend>How do you want it?</legend>${radio("d
 const cartPage = () => {
   const news = cartNews ? `<p class="notice" role="status">${esc(cartNews)}</p>` : "";
   cartNews = "";
+  const title = editing ? `Change order ${editing.no}` : "Your cart", keep = `<p class="links"><button type="button" data-act="keep">Keep the order as it was</button></p>`;
+  if (editing && !cart.size) return `<h1>${title}</h1>${news}<div class="empty"><p>An order needs at least one item. To cancel it, message the shop.</p><a class="go" href="#store">Browse the store</a>${keep}</div>`;
   if (!cart.size && !wanted.size) return `<h1>Your cart</h1>${news}<div class="empty"><p>Your cart is empty.</p><a class="go" href="#store">Browse the store</a></div>`;
-  return `<h1>Your cart</h1>${news}<div class="cart"><ul class="lines">${[...cart.keys(), ...wanted].map((id) => {
+  return `<h1>${title}</h1>${news}<div class="cart"><ul class="lines">${[...cart.keys(), ...wanted].map((id) => {
     const p = byId.get(id), q = cart.get(id);
     return `<li><div class="thumb">${productArt(p)}</div><div class="what"><h2>${esc(p.name)}</h2><p>${esc(p.size)}${p.size ? ", " : ""}${q ? rupees(p.price) + " each" : "out of stock"}</p></div>
       <div class="ctl">${control(p)}</div><b class="sum">${q ? rupees(p.price * q) : ""}</b></li>`;
@@ -116,17 +129,18 @@ const cartPage = () => {
   <aside class="bill"><p class="total"><span>Total</span><b>${rupees(total())}</b></p>${deliveryLine({ address: deliver ? null : "" })}${saved() > 0 ? `<p class="ok">You save ${rupees(saved())}</p>` : ""}
     ${checkout()}
     <label for="note">Anything else?</label><textarea id="note" rows="3" maxlength="300" placeholder="A brand, a size, something not listed">${esc(note)}</textarea>
-    ${DB.shop.closed ? `<p class="notice">${esc($("closed").textContent)}</p>` : user ? `<button type="button" class="go" data-act="place">Place order</button><p class="error" id="error" role="alert"></p><p class="hint">Next, you send it to the shop on WhatsApp.</p>`
+    ${DB.shop.closed ? `<p class="notice">${esc($("closed").textContent)}</p>` : user ? `<button type="button" class="go" data-act="place">${editing ? "Save changes" : "Place order"}</button><p class="error" id="error" role="alert"></p><p class="hint">${editing ? "Uses today's prices." : `Next, you send it to the shop on WhatsApp.${DB.shop.editMinutes ? ` You can change it for ${DB.shop.editMinutes} ${DB.shop.editMinutes === 1 ? "minute" : "minutes"}.` : ""}`}</p>`
       : `<button type="button" class="go" data-act="login">Log in to order</button><p class="hint">Your orders are saved to your account.</p>
          <p class="links"><a id="guest" href="${waLink(cartOrder())}" target="_blank" rel="noopener">Order on WhatsApp without an account</a></p>`}
-    <p class="links"><button type="button" data-act="clear">Empty cart</button></p></aside></div>`;
+    ${editing ? keep : `<p class="links"><button type="button" data-act="clear">Empty cart</button></p>`}</aside></div>`;
 };
-const STATUS = { new: "Placed", packed: "Packed", sent: "Out for delivery", done: "Completed", cancelled: "Cancelled" };
+const STATUS = { new: "Placed", done: "Paid", cancelled: "Cancelled" };
+const clock = (t) => new Date(t).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
 const orderCard = (o) => `<li class="order"><div class="order-top"><h2>Order ${o.no}</h2><span class="status ${o.status}">${STATUS[o.status]}</span></div><p class="sub">${when(o.created)}</p>
   <ul>${o.items.map((i) => `<li><span>${esc(i.name)} <span class="size">${esc(i.size)} × ${i.qty}</span></span><b>${rupees(i.price * i.qty)}</b></li>`).join("")}</ul>
   ${o.note ? `<p class="size">${esc(o.note)}</p>` : ""}<p class="total"><span>Total</span><b>${rupees(o.total)}</b></p>${deliveryLine(o)}${howLines(o)}
-  <p class="links">${o.items.length ? `<button type="button" data-act="again" data-no="${o.no}">Order again</button>` : ""}${o.status === "cancelled" ? "" : `<a href="${waLink(o)}" target="_blank" rel="noopener">Send on WhatsApp</a>${o.status === "new" ? `<button type="button" data-act="cancel" data-no="${o.no}">Cancel order</button>` : ""}${o.pay === "upi" && !o.paid && upi ? `<button type="button" data-act="payNow" data-no="${o.no}">Pay by UPI</button>` : ""}`}</p></li>`;
-const placedPage = (o) => `<div class="done"><h1>Order ${o.no} is saved</h1><p>Send it to the shop on WhatsApp so they start on it.${pickChat()}</p>
+  <p class="links">${o.items.length ? `<button type="button" data-act="again" data-no="${o.no}">Order again</button>` : ""}${o.status === "cancelled" ? "" : `<a href="${waLink(o)}" target="_blank" rel="noopener">Send on WhatsApp</a>${Date.now() < o.until ? `<button type="button" data-act="edit" data-no="${o.no}">Change order (until ${clock(o.until)})</button>` : ""}${o.pay === "upi" && !o.paid && o.status === "new" && upi ? `<button type="button" data-act="payNow" data-no="${o.no}">Pay by UPI</button>` : ""}`}</p></li>`;
+const placedPage = (o) => `<div class="done"><h1>Order ${o.no} is ${o.edited ? "changed" : "saved"}</h1><p>${o.edited ? "Send the new list to the shop on WhatsApp." : "Send it to the shop on WhatsApp so they start on it."}${pickChat()}</p>
   <a class="go" href="${waLink(o)}" target="_blank" rel="noopener">Send on WhatsApp</a>${o.pay === "upi" && upi ? `<button type="button" class="go plain" data-act="payNow" data-no="${o.no}">Then pay ${rupees(o.total)} by UPI</button>` : ""}</div>`;
 // The QR code is made on this device. Nothing here can see whether the money arrived: the shop checks its UPI app.
 async function showPay(o) {
@@ -143,6 +157,7 @@ async function showPay(o) {
 async function ordersPage() {
   if (!user) return needLogin("orders");
   ({ orders, upi } = await api("GET", "/orders"));
+  for (const o of orders) o.until = Date.now() + o.editFor * 1000;
   const top = justPlaced ? placedPage(justPlaced) : "";
   return `${top}<h1>Your orders</h1>${orders.length ? `<ul class="orders">${orders.map(orderCard).join("")}</ul>` : `<div class="empty"><p>No orders yet.</p><a class="go" href="#store">Browse the store</a></div>`}`;
 }
@@ -175,8 +190,7 @@ const accountPage = () => !user ? loginPage() + installPanel() : `<div class="pa
   <p class="error" role="alert"></p><button class="go">Save</button></form>
   <form class="panel" id="pin"><h2>Change PIN</h2><label for="p-old">Current PIN</label><input id="p-old" name="old" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" title="6 digits" autocomplete="current-password" required>
   <label for="p-new">New PIN</label><input id="p-new" name="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" title="6 digits" autocomplete="new-password" required>
-  <p class="error" role="alert"></p><button class="go">Change PIN</button></form>
-  <div class="panel"><h2>Delete account</h2><p>This removes your name and number, including from past orders.</p><p class="links"><button type="button" class="danger" data-act="delete">Delete my account</button></p></div>`;
+  <p class="error" role="alert"></p><button class="go">Change PIN</button></form>`;
 const showUser = () => { $("who").textContent = user ? "Account" : "Log in"; };
 
 // ---- showing pages ----
@@ -195,6 +209,8 @@ async function render() {
   }
   if (mine !== turn) return; // the visitor has already moved on
   $("view").innerHTML = html;
+  $("editing").hidden = !editing || page === "cart";
+  if (editing) $("editing").innerHTML = `You are changing order ${editing.no}. <a href="#cart">See it and save</a>`;
   document.title = `${q ? "Search" : { cart: "Your cart", orders: "Your orders", account: "Account" }[page] || c?.name || "Shop groceries"} | Ganpati Store`;
   document.querySelectorAll("[data-nav]").forEach((a) => a.dataset.nav === nav ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
   badge();
@@ -231,10 +247,11 @@ const actions = {
   async place(b) {
     b.disabled = true;
     try {
-      const { order } = await api("POST", "/orders", { items: [...cart].map(([id, qty]) => ({ id, qty })), note: fullNote(), deliver, address, pay: payChoices().includes(pay) ? pay : "cod" });
+      const { order } = await api(editing ? "PUT" : "POST", "/orders" + (editing ? "/" + editing.no : ""), { items: [...cart].map(([id, qty]) => ({ id, qty })), note: fullNote(), deliver, address, pay: payChoices().includes(pay) ? pay : "cod" });
       justPlaced = order;
       if (order.address) user.address = order.address;
-      emptyCart(); badge();
+      if (editing) stopEdit(); else emptyCart();
+      badge();
       loadShop().catch(() => {});
       goTo("orders");
     } catch (e) {
@@ -245,12 +262,18 @@ const actions = {
       }
     }
   },
-  async cancel(b) {
-    if (!sure(b, "Tap again to cancel")) return;
-    try { await api("POST", `/orders/${b.dataset.no}/cancel`, {}); if (justPlaced?.no === +b.dataset.no) justPlaced = null; } catch (e) { b.textContent = e.message; return; }
-    render();
+  async edit(b) {
+    const o = orders.find((x) => x.no === +b.dataset.no);
+    if (editing) stopEdit();
+    editing = { no: o.no, held: o.items.map((i) => [i.id, i.qty]), was: { cart: [...cart], wanted: [...wanted], note, deliver, address, pay } };
+    cart = new Map(editing.held); wanted = new Set(); note = o.note; deliver = forDelivery(o); address = o.address || address; pay = o.pay;
+    save();
+    await loadShop();
+    goTo("cart");
   },
+  async keep() { stopEdit(); await loadShop(); goTo("orders"); },
   again(b) {
+    if (editing) stopEdit();
     const o = orders.find((x) => x.no === +b.dataset.no), missed = [];
     for (const i of o.items) {
       const max = byId.get(i.id)?.max || 0, q = Math.min(max, (cart.get(i.id) || 0) + i.qty);
@@ -263,9 +286,8 @@ const actions = {
   payNow: (b) => showPay(orders.find((x) => x.no === +b.dataset.no)),
   async install() { const p = installer; installer = null; await p.prompt(); render(); },
   async logout() { await api("POST", "/logout", {}); signedOut(); },
-  async delete(b) { if (sure(b, "Tap again to delete for good")) { await api("DELETE", "/me"); signedOut(); } },
 };
-function signedOut() { user = null; justPlaced = null; mode = "login"; deliver = true; address = ""; pay = "cod"; upi = ""; orders = []; emptyCart(); showUser(); goTo("store"); }
+function signedOut() { user = null; editing = null; justPlaced = null; mode = "login"; deliver = true; address = ""; pay = "cod"; upi = ""; orders = []; emptyCart(); showUser(); goTo("store"); }
 const useAddress = () => { if (!address && user?.address) { address = user.address; save(); } };
 
 $("view").addEventListener("click", async (e) => {
