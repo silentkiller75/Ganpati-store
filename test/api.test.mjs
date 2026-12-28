@@ -88,6 +88,22 @@ try {
     await admin.go("POST", "/api/admin/bulk", { action: "discount", value: 15, ids: [P[1].id] });
     assert.equal((await guest.go("GET", "/api/shop")).products[1].price, Math.round(P[1].mrp * 0.85));
   });
+  await test("one waiting order until the owner checks the number", async () => {
+    const items = [{ id: P[7].id, qty: 1 }];
+    assert.equal((await a.go("GET", "/api/me")).user.verified, false);
+    // At the same moment, only one of several gets through, and only its stock is taken.
+    const base = (await admin.go("GET", "/api/admin/all")).products[7];
+    await admin.go("PUT", "/api/admin/products/" + base.id, { ...base, stock: 40 });
+    const rs = await Promise.all([1, 2, 3, 4].map(() => b.go("POST", "/api/orders", { items })));
+    assert.deepEqual(rs.map((x) => x.status).sort(), [200, 409, 409, 409]);
+    assert.match(rs.find((x) => x.status === 409).error, /from 9123456780/);
+    assert.equal(await stockOf(base.id), 39);
+    const first = rs.find((x) => x.status === 200).order.no;
+    assert.equal((await b.go("PUT", "/api/admin/orders/" + first, { verified: true })).status, 401);
+    for (const n of [no, first]) assert.equal((await admin.go("PUT", "/api/admin/orders/" + n, { verified: true })).status, 200);
+    assert.equal((await b.go("GET", "/api/me")).user.verified, true);
+    assert.equal((await b.go("POST", "/api/orders", { items })).status, 200);
+  });
   await test("stock goes down, never below zero, even with orders at the same moment", async () => {
     assert.equal((await a.go("POST", "/api/orders", { items: [{ id: P[0].id, qty: 4 }] })).status, 409);
     const rs = await Promise.all([a, b, a, b, a].map((w) => w.go("POST", "/api/orders", { items: [{ id: P[0].id, qty: 1 }] })));
@@ -192,6 +208,7 @@ try {
     assert.equal(customers.length, 1);
     assert.equal((await admin.go("PUT", "/api/admin/customers/" + customers[0].id, { khata: true, khata_link: "javascript:alert(1)" })).status, 400);
     await admin.go("PUT", "/api/admin/customers/" + customers[0].id, { khata: true, khata_link: "https://khatabook.com/x" });
+    assert.equal((await a.go("GET", "/api/me")).user.verified, true);
     assert.equal((await a.go("GET", "/api/me")).user.khataLink, "https://khatabook.com/x");
     assert.equal((await a.go("POST", "/api/orders", { items, pay: "khata" })).status, 200);
     assert.equal((await b.go("GET", "/api/me")).user.khata, false);

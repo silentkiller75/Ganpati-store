@@ -125,14 +125,14 @@
     if (!r || mine !== asked || !$("p-rows")) return;
     people = r.customers;
     $("p-rows").innerHTML = people.map((u) => `<li data-id="${u.id}"><div><h2>${esc(u.name)}</h2><p class="size"><a href="tel:+91${u.phone}">${u.phone}</a> · ${u.orders} ${u.orders === 1 ? "order" : "orders"}</p>${u.address ? `<p class="size">${esc(u.address)}</p>` : ""}</div>
-      <label class="a-tick"><input type="checkbox" data-u="khata" ${u.khata ? "checked" : ""}>Udhaar</label>
+      <div><label class="a-tick"><input type="checkbox" data-u="verified" ${u.verified ? "checked" : ""}>Number checked</label><br><label class="a-tick"><input type="checkbox" data-u="khata" ${u.khata ? "checked" : ""}>Udhaar</label></div>
       <input type="url" data-u="khata_link" value="${esc(u.khata_link)}" placeholder="Khatabook link (optional)" aria-label="Khatabook link for ${esc(u.name)}" ${u.khata ? "" : "hidden"}>
       <button type="button" class="btn" data-a="pin">New PIN</button><p class="notice pin" role="status" hidden></p></li>`).join("") || `<li class="sub">${q ? "Nobody matches." : "No customers yet."}</li>`;
   };
   const savePerson = async (input) => {
-    const li = input.closest("[data-id]"), u = people.find((x) => x.id === li.dataset.id), box = li.querySelector('[data-u="khata"]'), link = li.querySelector('[data-u="khata_link"]');
-    const next = { khata: box.checked ? 1 : 0, khata_link: link.value.trim() };
-    if (await run(() => api("PUT", "/admin/customers/" + u.id, next), `${u.name} saved`)) Object.assign(u, next); else { box.checked = !!u.khata; link.value = u.khata_link; }
+    const li = input.closest("[data-id]"), u = people.find((x) => x.id === li.dataset.id), box = li.querySelector('[data-u="khata"]'), seen = li.querySelector('[data-u="verified"]'), link = li.querySelector('[data-u="khata_link"]');
+    const next = { khata: box.checked ? 1 : 0, khata_link: link.value.trim(), verified: seen.checked ? 1 : 0 };
+    if (await run(() => api("PUT", "/admin/customers/" + u.id, next), `${u.name} saved`)) Object.assign(u, next); else { box.checked = !!u.khata; seen.checked = !!u.verified; link.value = u.khata_link; }
     link.hidden = !u.khata;
   };
 
@@ -171,7 +171,8 @@
     return `Hello ${o.name}, ${what}${ask}\n- Ganpati Store`;
   };
   const orderRow = (o) => `<li class="order" data-no="${o.no}"><div class="order-top"><h2>Order ${o.no}</h2><span class="status ${o.status}">${STATUS[o.status]}</span></div>
-    <p>${esc(o.name)}${o.phone ? `, <a href="tel:+91${o.phone}">${o.phone}</a>` : ""}</p><p class="sub">${when(o.created)}</p>
+    <p>${esc(o.name)}${o.phone ? `, <a href="tel:+91${o.phone}">${o.phone}</a>${o.verified ? ` <span class="ok">Number checked</span>` : ""}` : ""}</p><p class="sub">${when(o.created)}</p>
+    ${o.phone && !o.verified && o.status === "new" ? `<div class="notice"><p><b>Check the number before packing.</b> Open the chat. If this order is there, the number is really theirs. If the chat is empty, the number is wrong or fake.</p><div class="a-jobs"><a class="btn" href="https://wa.me/91${o.phone}" target="_blank" rel="noopener">Open chat</a><button type="button" class="btn main" data-a="verify">Number matches</button></div></div>` : ""}
     ${o.edited ? `<p class="notice"><b>Changed by the customer</b> on ${when(o.edited)}. Use this list, not the first WhatsApp message.</p>` : ""}${Date.now() < o.until ? `<p class="notice">The customer can change this until ${clock(o.until)}. Pack it after that.</p>` : ""}
     <ul>${o.items.map((i) => `<li><span>${esc(i.name)} <span class="size">${esc(i.size)} × ${i.qty}</span></span><b>${rupees(i.price * i.qty)}</b></li>`).join("")}</ul>
     ${o.note ? `<p class="notice">${esc(o.note)}</p>` : ""}<p class="total"><span>Total</span><b>${rupees(o.total)}</b></p>${deliveryLine(o)}${howLines(o)}
@@ -291,6 +292,7 @@
     refill: () => { find = ""; inCategory = ""; only = "low"; tab = "products"; frame(); },
     period: (b) => { period = b.dataset.v; screens.report(); },
     show: (b) => { show = b.dataset.v; refreshOrders(); },
+    verify: async (b) => { const no = b.closest("[data-no]").dataset.no; if (await run(() => api("PUT", "/admin/orders/" + no, { verified: true }), "Number checked. You won't be asked again for this customer.")) refreshOrders(); },
     "cancel-order": async (b) => {
       if (!sure(b, "Tap again to cancel")) return;
       const no = +b.closest("[data-no]").dataset.no;

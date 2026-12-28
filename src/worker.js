@@ -27,7 +27,7 @@ const TABLES = [
 ];
 
 // Changes made after the first version went live. Each is added once; data already there is kept.
-const SCHEMA = "3";
+const SCHEMA = "4";
 const UPGRADES = [
   `ALTER TABLE users ADD COLUMN address TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE users ADD COLUMN khata INTEGER NOT NULL DEFAULT 0`, // 1 = may buy on udhaar
@@ -38,6 +38,7 @@ const UPGRADES = [
   `ALTER TABLE orders ADD COLUMN noted INTEGER NOT NULL DEFAULT 0`, // 1 = written in Khatabook
   `CREATE INDEX IF NOT EXISTS orders_created ON orders (created)`,
   `ALTER TABLE orders ADD COLUMN edited INTEGER NOT NULL DEFAULT 0`, // when the customer last changed it
+  `ALTER TABLE users ADD COLUMN verified INTEGER NOT NULL DEFAULT 0`, // 1 = the owner saw a WhatsApp message from this number
   `CREATE INDEX IF NOT EXISTS orders_open ON orders (no) WHERE status NOT IN ('done', 'cancelled')`,
 ];
 
@@ -132,10 +133,10 @@ async function startSession(env, kind, userId, tag = "") {
 async function userOf(req, env) {
   const token = readCookie(req, "user");
   if (!token) return null;
-  return env.DB.prepare(`SELECT u.id, u.name, u.phone, u.address, u.khata, u.khata_link FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.expires > ?`)
+  return env.DB.prepare(`SELECT u.id, u.name, u.phone, u.address, u.khata, u.khata_link, u.verified FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.expires > ?`)
     .bind(await sha(token), now()).first();
 }
-const userOut = (u) => ({ name: u.name, phone: u.phone, address: u.address || "", khata: !!u.khata, khataLink: u.khata ? u.khata_link : "" });
+const userOut = (u) => ({ name: u.name, phone: u.phone, address: u.address || "", verified: !!u.verified, khata: !!u.khata, khataLink: u.khata ? u.khata_link : "" });
 async function needUser(req, env) {
   const u = await userOf(req, env);
   if (!u) throw new Fail(401, "Please log in.");
@@ -202,6 +203,8 @@ const editFor = (o, shop) => (shop.edit_on && o.status === "new" && !o.paid && !
 const orderOut = (shop) => (o) => ({ ...o, items: JSON.parse(o.items), status: STATUSES.includes(o.status) ? o.status : "new", editFor: editFor(o, shop) });
 const TAKE = `UPDATE products SET stock = stock - (SELECT json_extract(value,'$.qty') FROM json_each(?1) WHERE json_extract(value,'$.id') = products.id)
   WHERE stock IS NOT NULL AND id IN (SELECT json_extract(value,'$.id') FROM json_each(?1))`;
+// Until the owner has checked a customer's number, they can have only one order waiting. ?2 is the customer.
+const MAY_ORDER = `(EXISTS (SELECT 1 FROM users WHERE id = ?2 AND verified = 1) OR NOT EXISTS (SELECT 1 FROM orders WHERE user_id = ?2 AND status NOT IN ('done', 'cancelled')))`;
 const putBack = (db, also = "") => db.prepare(`UPDATE products SET stock = stock + (SELECT SUM(json_extract(i.value,'$.qty')) FROM orders o, json_each(o.items) i WHERE o.no = ?1 AND json_extract(i.value,'$.id') = products.id)
   WHERE stock IS NOT NULL AND id IN (SELECT json_extract(i.value,'$.id') FROM orders o, json_each(o.items) i WHERE o.no = ?1 AND o.status = ?2 ${also})`);
 async function saveOrder(env, statements) {
@@ -300,10 +303,11 @@ const routes = {
     const o = await readOrder(env, u, body), created = now();
     // If two people take the last one together, the stock check fails and nothing is saved.
     const res = await saveOrder(env, [
-      env.DB.prepare(TAKE).bind(o.json),
-      env.DB.prepare(`INSERT INTO orders (user_id, name, phone, items, total, note, created, address, pay) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING no`).bind(u.id, u.name, u.phone, o.json, o.total, o.note, created, o.address, o.pay),
+      env.DB.prepare(`${TAKE} AND ${MAY_ORDER}`).bind(o.json, u.id),
+      env.DB.prepare(`INSERT INTO orders (user_id, name, phone, items, total, note, created, address, pay) SELECT ?2, ?3, ?4, ?1, ?5, ?6, ?7, ?8, ?9 WHERE ${MAY_ORDER} RETURNING no`).bind(o.json, u.id, u.name, u.phone, o.total, o.note, created, o.address, o.pay),
       env.DB.prepare(`UPDATE users SET address = ?1 WHERE id = ?2 AND ?1 <> ''`).bind(o.address, u.id),
     ]);
+    if (!res[1].results.length) throw new Fail(409, `Your first order is waiting. Send it to the shop on WhatsApp from ${u.phone}. You can order again once the shop has checked your number.`);
     const order = { no: res[1].results[0].no, items: o.items, total: o.total, note: o.note, status: "new", address: o.address, pay: o.pay, paid: 0, noted: 0, edited: 0, created };
     return reply({ order: { ...order, editFor: editFor(order, o.shop) }, upi: o.pay === "upi" ? o.shop.upi : "" });
   },
@@ -439,27 +443,32 @@ const routes = {
   },
   "GET /api/admin/customers": async ({ env, url }) => {
     const q = (url.searchParams.get("q") || "").trim().slice(0, 60);
-    const r = await env.DB.prepare(`SELECT id, name, phone, address, khata, khata_link, (SELECT COUNT(*) FROM orders WHERE user_id = users.id) AS orders FROM users
+    const r = await env.DB.prepare(`SELECT id, name, phone, address, khata, khata_link, verified, (SELECT COUNT(*) FROM orders WHERE user_id = users.id) AS orders FROM users
       WHERE ?1 = '' OR instr(lower(name), lower(?1)) OR instr(phone, ?1) ORDER BY created DESC LIMIT 50`).bind(q).all();
     return reply({ customers: r.results });
   },
   "PUT /api/admin/customers/:id": async ({ env, body, id }) => {
     const link = text(body.khata_link, 500, "Link");
     if (link && !(URL.canParse(link) && new URL(link).protocol === "https:")) throw new Fail(400, "Paste the full link, starting with https://");
-    const r = await env.DB.prepare(`UPDATE users SET khata = ?, khata_link = ? WHERE id = ?`).bind(body.khata ? 1 : 0, link, id).run();
+    const r = await env.DB.prepare(`UPDATE users SET khata = ?, khata_link = ?, verified = COALESCE(?, verified) WHERE id = ?`).bind(body.khata ? 1 : 0, link, "verified" in body ? (body.verified ? 1 : 0) : null, id).run();
     if (!r.meta.changes) throw new Fail(404, "That customer no longer has an account.");
     return reply({ ok: true });
   },
   "GET /api/admin/orders": async ({ env, url }) => {
     const before = Number(url.searchParams.get("before")) || Number.MAX_SAFE_INTEGER;
     const open = `status NOT IN ('done', 'cancelled')`, { shop } = await catalogue(env.DB);
-    const [r, sum] = await env.DB.batch([env.DB.prepare(`SELECT o.no, o.name, o.phone, o.items, o.total, o.note, o.status, o.address, o.pay, o.paid, o.noted, o.edited, o.created, COALESCE(u.khata_link, '') AS khata_link
+    const [r, sum] = await env.DB.batch([env.DB.prepare(`SELECT o.no, o.name, o.phone, o.items, o.total, o.note, o.status, o.address, o.pay, o.paid, o.noted, o.edited, o.created, COALESCE(u.khata_link, '') AS khata_link, COALESCE(u.verified, 0) AS verified
       FROM orders o LEFT JOIN users u ON u.id = o.user_id WHERE o.no < ? ${url.searchParams.get("show") === "open" ? `AND o.${open}` : ""} ORDER BY o.no DESC LIMIT 50`).bind(before),
       env.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN paid = 0 THEN total END), 0) AS owed FROM orders WHERE ${open}`)]);
     return reply({ orders: r.results.map(orderOut(shop)), open: sum.results[0] });
   },
   "PUT /api/admin/orders/:id": async ({ env, body, id }) => {
     const no = Number(id);
+    if ("verified" in body) {
+      const r = await env.DB.prepare(`UPDATE users SET verified = ? WHERE id = (SELECT user_id FROM orders WHERE no = ?)`).bind(body.verified ? 1 : 0, no).run();
+      if (!r.meta.changes) throw new Fail(404, "That customer no longer has an account.");
+      return reply({ ok: true });
+    }
     for (const k of ["paid", "noted"]) if (k in body) {
       const r = await env.DB.prepare(`UPDATE orders SET ${k} = ? WHERE no = ?`).bind(body[k] ? 1 : 0, no).run();
       if (!r.meta.changes) throw new Fail(404, "Order not found.");

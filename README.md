@@ -21,7 +21,8 @@ Later pushes to the branch you connected go live by themselves. They never overw
 ## Good to know
 
 - **Customer login** is name, mobile number and a 6-digit PIN. The number is not checked by SMS, because SMS costs money.
-  When an order arrives on WhatsApp, compare the sender's number with the one in the order.
+  Instead, a new customer's first order asks you to **Open chat** with the number they typed. If the order is in that chat, tap
+  **Number matches** (once per customer). Until then they can have only one order waiting.
 - **Forgotten PIN**: the customer messages you from their own number, and you make a new PIN under **Customers**.
 - **Stock**: leave empty if you don't count it. Online orders lower the count, counter sales don't.
 - **Low stock** shows at the top of admin for counted products with 5 or fewer left.

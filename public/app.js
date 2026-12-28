@@ -140,7 +140,7 @@ const orderCard = (o) => `<li class="order"><div class="order-top"><h2>Order ${o
   <ul>${o.items.map((i) => `<li><span>${esc(i.name)} <span class="size">${esc(i.size)} × ${i.qty}</span></span><b>${rupees(i.price * i.qty)}</b></li>`).join("")}</ul>
   ${o.note ? `<p class="size">${esc(o.note)}</p>` : ""}<p class="total"><span>Total</span><b>${rupees(o.total)}</b></p>${deliveryLine(o)}${howLines(o)}
   <p class="links">${o.items.length ? `<button type="button" data-act="again" data-no="${o.no}">Order again</button>` : ""}${o.status === "cancelled" ? "" : `<a href="${waLink(o)}" target="_blank" rel="noopener">Send on WhatsApp</a>${Date.now() < o.until ? `<button type="button" data-act="edit" data-no="${o.no}">Change order (until ${clock(o.until)})</button>` : ""}${o.pay === "upi" && !o.paid && o.status === "new" && upi ? `<button type="button" data-act="payNow" data-no="${o.no}">Pay by UPI</button>` : ""}`}</p></li>`;
-const placedPage = (o) => `<div class="done"><h1>Order ${o.no} is ${o.edited ? "changed" : "saved"}</h1><p>${o.edited ? "Send the new list to the shop on WhatsApp." : "Send it to the shop on WhatsApp so they start on it."}${pickChat()}</p>
+const placedPage = (o) => `<div class="done"><h1>Order ${o.no} is ${o.edited ? "changed" : "saved"}</h1><p>${o.edited ? "Send the new list to the shop on WhatsApp." : "Send it to the shop on WhatsApp so they start on it."}${user && !user.verified ? ` <b>Send it from ${user.phone}.</b> The shop packs your order only after it arrives from this number.` : ""}${pickChat()}</p>
   <a class="go" href="${waLink(o)}" target="_blank" rel="noopener">Send on WhatsApp</a>${o.pay === "upi" && upi ? `<button type="button" class="go plain" data-act="payNow" data-no="${o.no}">Then pay ${rupees(o.total)} by UPI</button>` : ""}</div>`;
 // The QR code is made on this device. Nothing here can see whether the money arrived: the shop checks its UPI app.
 async function showPay(o) {
@@ -168,9 +168,9 @@ const needLogin = (next) => { afterLogin = next; return loginPage(); };
 const loginPage = () => `<form class="panel" id="login"><h1>${mode === "signup" ? "Create your account" : "Log in"}</h1>
   <div class="tabs"><button type="button" data-act="mode" data-mode="signup" aria-pressed="${mode === "signup"}">I'm new</button><button type="button" data-act="mode" data-mode="login" aria-pressed="${mode === "login"}">I have an account</button></div>
   ${mode === "signup" ? `<label for="f-name">Name</label><input id="f-name" name="name" autocomplete="name" maxlength="60" required>` : ""}
-  <label for="f-phone">Mobile number</label><input id="f-phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="10 digits" required>
+  <label for="f-phone">${mode === "signup" ? "Your WhatsApp number" : "Mobile number"}</label><input id="f-phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="10 digits" required>
   <label for="f-pin">6-digit PIN</label><input id="f-pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" title="6 digits" autocomplete="${mode === "signup" ? "new-password" : "current-password"}" required>
-  <p class="hint">${mode === "signup" ? "Choose a PIN only you know. It keeps your orders private." : "Forgot your PIN? Message the shop on WhatsApp from this number and ask for a new one."}</p>
+  <p class="hint">${mode === "signup" ? "Choose a PIN only you know. The shop checks that your first order comes from this WhatsApp number." : "Forgot your PIN? Message the shop on WhatsApp from this number and ask for a new one."}</p>
   <p class="error" id="error" role="alert"></p><button class="go">${mode === "signup" ? "Create account" : "Log in"}</button></form>`;
 // ---- install as an app: the browser offers it, we only show the button ----
 let installer = null;
