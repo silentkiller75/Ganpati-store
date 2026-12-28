@@ -85,7 +85,7 @@ const categoryArt = (c) => {
   if (c.image) return `<img src="${esc(c.image)}" alt="" loading="lazy">`;
   const n = c.products.length;
   const spots = n > 4 ? [[42, 28, 0.84, 3], [92, 28, 0.84, 4], [14, 74, 0.8, 0], [116, 74, 0.8, 1], [65, 80, 0.78, 2]]
-    : [[24, 28, 0.86, 3 % n], [98, 28, 0.86, 1 % n], [8, 74, 0.82, 0], [114, 74, 0.82, 2 % n]].slice(4 - Math.min(n, 4));
+    : [[35, 24, 0.86, 3 % n], [89, 24, 0.86, 1 % n], [27, 74, 0.82, 0], [101, 74, 0.82, 2 % n]].slice(4 - Math.min(n, 4));
   return `<svg viewBox="8 10 194 178" aria-hidden="true"><ellipse cx="105" cy="168" rx="90" ry="8" fill="#1b2b3c" opacity=".12"/>${
     spots.map(([x, y, s, i]) => `<g transform="translate(${x} ${y}) scale(${s})">${draw(c.products[i].art)}</g>`).join("")}</svg>`;
 };
