@@ -1,0 +1,77 @@
+Photos in this folder come from Open Food Facts, https://world.openfoodfacts.org, taken by its contributors.
+Licence: Creative Commons Attribution-ShareAlike 3.0, https://creativecommons.org/licenses/by-sa/3.0/
+Changes: background removed, cropped, turned, made smaller and a little brighter. The changed photos have the same licence.
+Brand names and pack designs belong to their owners.
+Each file is named after the barcode; its page is https://world.openfoodfacts.org/product/BARCODE
+
+8901491001021.webp  Lay's Classic Salted
+06231512.webp  Lay's India's Magic Masala
+8904004400694.webp  Haldiram's Aloo Bhujia
+8904063200136.webp  Haldiram's Moong Dal
+8901491361026.webp  Kurkure Masala Munch
+8901725017903.webp  Bingo! Mad Angles Achaari Masti
+8901512541901.webp  Act II Butter Popcorn
+8901262150217.webp  Amul Taaza Toned Milk
+8901063342026.webp  Britannia Sandwich Bread
+8901262200011.webp  Amul Masti Dahi
+8901262180115.webp  Amul Fresh Paneer
+8901262010016.webp  Amul Butter
+8901262020015.webp  Amul Cheese Slices
+8901719124143.webp  Parle-G Gold
+8901063136670.webp  Britannia Marie Gold
+7622201756697.webp  Oreo Vanilla Cream
+8901063325364.webp  Britannia Toastea Rusk
+8901063092686.webp  Britannia Good Day Butter
+8901725118457.webp  Sunfeast Dark Fantasy Choco Fills
+8901725121129.webp  Aashirvaad Whole Wheat Atta
+8908014100292.webp  India Gate Basmati Rice
+8904043926216.webp  Tata Sampann Toor Dal
+8904043926322.webp  Tata Sampann Moong Dal
+8904043926643.webp  Tata Sampann Chana Dal
+8906007285018.webp  Fortune Besan
+8906007280952.webp  Fortune Kachi Ghani Mustard Oil
+8906007280272.webp  Fortune Sunlite Sunflower Oil
+8901262030144.webp  Amul Pure Ghee
+8904043901015.webp  Tata Salt
+8901786391011.webp  Everest Tikhalal Chilli Powder
+8902167000126.webp  MDH Garam Masala
+8902167000089.webp  MDH Chana Masala
+8901764012778.webp  Coca-Cola
+8901764041259.webp  Thums Up Can
+8907525040110.webp  Sprite
+8901207024559.webp  Real Mango Juice
+8902579103170.webp  Frooti
+8906017290040.webp  Bisleri Water
+8901233028859.webp  Cadbury Dairy Milk Silk
+8901058868036.webp  Nestle KitKat
+7622201150419.webp  Cadbury 5 Star
+8901262070454.webp  Amul Dark Chocolate
+8904004405316.webp  Haldiram's Soan Papdi
+8904063210012.webp  Haldiram's Gulab Jamun
+8901052000906.webp  Tata Tea Gold
+8901030406249.webp  Red Label Tea
+89009765.webp  Nescafe Classic
+8901030986888.webp  Bru Instant Coffee
+8901030781070.webp  Lipton Green Tea
+8901233020341.webp  Bournvita
+8901058851656.webp  Maggi 2-Minute Masala Noodles
+8904287001069.webp  Bambino Vermicelli
+8901030900105.webp  Knorr Tomato Soup
+8901491103794.webp  Quaker Oats
+8901030699085.webp  Kissan Tomato Ketchup
+8901207035364.webp  Dabur Honey
+8901030831706.webp  Kissan Mixed Fruit Jam
+8906001050698.webp  Mother's Recipe Mango Pickle
+8901595852338.webp  Ching's Green Chilli Sauce
+8901396602071.webp  Dettol Original Soap
+8901030539749.webp  Lux Rose Soap
+8901314765314.webp  Colgate Strong Teeth
+8901138818777.webp  Himalaya Neem Face Wash
+8901030937170.webp  Clinic Plus Shampoo
+8909106035744.webp  Dove Shampoo
+8901088000451.webp  Parachute Coconut Oil
+8901207031717.webp  Dabur Amla Hair Oil
+8909106025554.webp  Surf Excel Easy Wash
+8909106000230.webp  Vim Dishwash Bar
+8909106018006.webp  Vim Dishwash Liquid
+8901396151593.webp  Harpic Toilet Cleaner

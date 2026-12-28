@@ -4,8 +4,8 @@ window.quickPhotos = ({ box, products, categories, best, api, art, esc, pack, to
   const at = new Map(best.map((id, i) => [id, i])), first = (p) => at.get(p.id) ?? 99;
   let group = "", list = [], i = 0, stream = null, blocked = false, closing = false, taken = 0;
   const shots = new Map(); // product id -> { url, blob, state: "saving" | "saved" | "failed" }
-  const $$ = (s) => box.querySelector(s), left = (c) => products.filter((p) => (!c || p.cat === c) && !p.image).length;
-  const fill = () => { list = products.filter((p) => (!group || p.cat === group) && !p.image); if (!group) list.sort((a, b) => first(a) - first(b)); i = 0; };
+  const $$ = (s) => box.querySelector(s), fits = (p, c) => (c === "ready" ? p.image.startsWith("ready-") : !p.image && (!c || p.cat === c)), left = (c) => products.filter((p) => fits(p, c)).length;
+  const fill = () => { list = products.filter((p) => fits(p, group)); if (!group || group === "ready") list.sort((a, b) => first(a) - first(b)); i = 0; };
   const busy = () => [...shots.values()].filter((s) => s.state === "saving").length, failed = () => [...shots].filter(([, s]) => s.state === "failed");
 
   // A light, plain background is turned white, so photos taken on paper all match. Other backgrounds stay as they are.
@@ -110,7 +110,8 @@ window.quickPhotos = ({ box, products, categories, best, api, art, esc, pack, to
       <div class="q-files"><label class="btn main file">Take photo<input type="file" accept="image/*" capture="environment" data-q="file"></label><label class="btn file">Choose photo<input type="file" accept="image/*" data-q="file"></label></div>
       <div class="q-end-row"><button type="button" class="btn" id="q-back">Back</button><button type="button" id="q-shoot"></button><button type="button" class="btn" id="q-skip">Skip</button></div></div>
     <div id="q-end" hidden><h2>That's all of them</h2><p></p><button type="button" class="go" id="q-done">Done</button></div>`;
-  $$("#q-group").innerHTML = `<option value="">All products (${left("")})</option>${categories.filter((c) => left(c.id)).map((c) => `<option value="${esc(c.id)}">${esc(c.name)} (${left(c.id)})</option>`).join("")}`;
+  $$("#q-group").innerHTML = `<option value="">All products (${left("")})</option>${categories.filter((c) => left(c.id)).map((c) => `<option value="${esc(c.id)}">${esc(c.name)} (${left(c.id)})</option>`).join("")}${left("ready") ? `<option value="ready">Replace ready photos (${left("ready")})</option>` : ""}`;
+  if (!left("")) $$("#q-group").value = group = left("ready") ? "ready" : "";
   $$("#q-group").onchange = (e) => { group = e.target.value; fill(); draw(); };
   $$("#q-shoot").onclick = () => {
     const v = $$("video"), side = Math.min(v.videoWidth, v.videoHeight), p = list[i];

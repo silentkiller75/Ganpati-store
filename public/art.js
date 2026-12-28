@@ -76,11 +76,12 @@ const SHAPES = {
     <g stroke="${b}" stroke-width="1.800" fill="none" opacity=".7" stroke-linecap="round"><path d="M32 46Q22 70 32 98M46 40Q38 72 46 106M60 42Q60 74 58 104M72 52Q76 74 70 92"/></g><g fill="#3d2210"><circle cx="43" cy="50" r="3"/><circle cx="55" cy="49" r="3"/><circle cx="49" cy="59" r="3.500"/></g>`,
 };
 const draw = ([shape, a, b, t]) => (SHAPES[shape] || SHAPES.box)(a, b || a, t);
-const imgSrc = (id) => (window.localImage ? window.localImage(id) : "/img/" + id);
+// "ready-<barcode>" is a photo that comes with the store; anything else was uploaded by the owner.
+const imgSrc = (id) => id.startsWith("ready-") ? `ready/${id.slice(6)}.webp` : (window.localImage ? window.localImage(id) : "/img/" + id);
 // A product without a photo or its own drawing gets a plain box with its first word on it.
 const artOf = (p) => p.art || ["box", "#3f6f9f", "#ffffff", (p.name.match(/[\p{L}\p{N}]+/u) || [""])[0].slice(0, 9).toUpperCase()];
 const productArt = (p) => p.image
-  ? `<img src="${esc(imgSrc(p.image))}" alt="" loading="lazy">`
+  ? `<img ${p.image.startsWith("ready-") ? `class="cut" ` : ""}src="${esc(imgSrc(p.image))}" alt="" loading="lazy">`
   : `<svg viewBox="-6 0 112 122" aria-hidden="true"><ellipse cx="50" cy="114" rx="42" ry="5" fill="#1b2b3c" opacity=".14"/>${draw(artOf(p))}</svg>`;
 
 // Up to five products grouped like a shop display: two behind, three in front.

@@ -93,7 +93,7 @@ const timeOf = (v) => {
 };
 const imageRef = (v) => {
   if (!v) return "";
-  if (!/^[0-9a-f]{24}$/.test(v)) throw new Fail(400, "That picture is not valid.");
+  if (typeof v !== "string" || !/^([0-9a-f]{24}|ready-\d{6,14})$/.test(v)) throw new Fail(400, "That picture is not valid."); // uploaded, or from public/ready
   return v;
 };
 const addressOf = (v, needed) => {
@@ -493,6 +493,13 @@ const routes = {
     else if (body.action === "checked") q = env.DB.prepare(`UPDATE products SET checked = 1 ${where}`).bind(ids);
     else throw new Fail(400, "Unknown action.");
     await q.run();
+    return reply({ ok: true });
+  },
+  // Ready photos the owner has checked. A product that already has a photo keeps it.
+  "POST /api/admin/ready": async ({ env, body }) => {
+    const photos = Object.entries(body.photos && typeof body.photos === "object" ? body.photos : {}).slice(0, 500);
+    if (!photos.length || photos.some(([, v]) => !/^ready-\d{6,14}$/.test(v))) throw new Fail(400, "Those photos are not valid.");
+    await env.DB.prepare(`UPDATE products SET image = (SELECT value FROM json_each(?1) WHERE key = products.id) WHERE image = '' AND id IN (SELECT key FROM json_each(?1))`).bind(JSON.stringify(Object.fromEntries(photos))).run();
     return reply({ ok: true });
   },
   "POST /api/admin/categories": async ({ env, body }) => {

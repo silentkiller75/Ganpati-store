@@ -180,7 +180,7 @@
     leaveReport();
     view.innerHTML = `<div class="a-top"><h1>Shop admin</h1><p class="links"><a href="#store">View store</a><button type="button" data-a="logout">Log out</button></p></div>
       <div class="a-tabs" role="group" aria-label="Sections">${Object.entries(TABS).map(([k, v]) => `<button type="button" data-a="tab" data-v="${k}" aria-pressed="${tab === k}">${v}</button>`).join("")}</div><div class="notice a-refill" id="a-refill" hidden></div>
-      <div id="a-body"></div><p id="toast" role="status"></p><dialog id="edit"></dialog><dialog id="snap" aria-label="Quick photos"></dialog>`;
+      <div id="a-body"></div><p id="toast" role="status"></p><dialog id="edit"></dialog><dialog id="snap" aria-label="Quick photos"></dialog><dialog id="ready" aria-label="Ready photos"></dialog>`;
     drawOpen();
     refill();
     screens[tab]();
@@ -196,8 +196,8 @@
       await refreshOrders();
     },
     products() {
-      const todo = data.products.filter((p) => !p.checked).length, bare = data.products.filter((p) => !p.image).length;
-      body(`${bare ? `<div class="notice a-refill"><p><b>${things(bare)} without a photo.</b> Take them one after another, with one tap for each.</p><button type="button" class="btn main" data-a="snap">Quick photos</button></div>` : ""}${todo ? `<p class="notice">${things(todo)} still ${todo === 1 ? "has" : "have"} a starting price. Correct it, or tick the product and choose “Price is right”. Shoppers see a “prices are being updated” line until all are done.</p>` : ""}
+      const todo = data.products.filter((p) => !p.checked).length, bare = data.products.filter((p) => !p.image).length, ready = data.products.some((p) => p.image.startsWith("ready-"));
+      body(`${bare || ready ? `<div class="notice a-refill"><p>${bare ? `<b>${things(bare)} without a photo.</b> ${ready ? "Take them with your phone, one tap for each." : "Start with the ready photos, then take the rest with your phone, one tap for each."}` : "<b>Every product has a photo.</b> You can replace the ready ones with your own."}</p><div class="a-two">${bare ? `<button type="button" class="btn ${ready ? "" : "main"}" data-a="ready">Ready photos</button>` : ""}<button type="button" class="btn ${ready ? "main" : ""}" data-a="snap">Quick photos</button></div></div>` : ""}${todo ? `<p class="notice">${things(todo)} still ${todo === 1 ? "has" : "have"} a starting price. Correct it, or tick the product and choose “Price is right”. Shoppers see a “prices are being updated” line until all are done.</p>` : ""}
         <div class="a-tools"><input id="a-find" type="search" placeholder="Find a product" aria-label="Find a product" value="${esc(find)}">
           <select id="a-cat" aria-label="Category"><option value="">All categories</option>${data.categories.map((c) => `<option value="${c.id}" ${c.id === inCategory ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
           <select id="a-only" aria-label="Show">${[["", "All products"], ["check", "Price to check"], ["out", "Out of stock"], ["low", "Low stock"], ["off", "On discount"], ["photo", "No photo"]].map(([k, v]) => `<option value="${k}" ${k === only ? "selected" : ""}>${v}</option>`).join("")}</select>
@@ -385,6 +385,7 @@
   };
 
   // ---- pictures: shrunk in the browser first, so uploads are quick and pages stay light ----
+  const script = (src) => new Promise((ok, no) => document.head.append(Object.assign(document.createElement("script"), { src, onload: ok, onerror: () => no(new Error("Check your internet and try again.")) })));
   const toCanvas = async (file) => {
     const url = URL.createObjectURL(file);
     try {
@@ -425,8 +426,13 @@
     tab: (b) => { tab = b.dataset.v; frame(); view.querySelector(`[data-v=${tab}]`).focus(); },
     logout: async () => { await run(() => api("POST", "/admin/logout", {})); data = null; login(); },
     "more-people": () => findPeople($("p-find").value, people.length),
+    ready: async () => {
+      if (!window.readyPhotos && !await run(() => script("ready.js"))) return;
+      await Promise.all(queue.values());
+      readyPhotos({ box: $("ready"), products: data.products, api, esc, run, done: async () => { await run(reload); if (data && tab === "products" && $("a-body")) screens.products(); } });
+    },
     snap: async () => {
-      if (!window.quickPhotos && !await run(() => new Promise((ok, no) => document.head.append(Object.assign(document.createElement("script"), { src: "snap.js", onload: ok, onerror: () => no(new Error("Check your internet and try again.")) }))))) return;
+      if (!window.quickPhotos && !await run(() => script("snap.js"))) return;
       await Promise.all(queue.values());
       quickPhotos({ box: $("snap"), products: data.products, categories: data.categories, best: JSON.parse(data.shop.best || "[]"), api, art: productArt, esc, pack, toCanvas, done: () => { if (tab === "products" && $("a-body")) screens.products(); } });
     },

@@ -68,6 +68,7 @@ main{padding-top:1.25rem;min-height:55vh}
 .fan img{width:38%;aspect-ratio:1;object-fit:cover;border-radius:1.25rem;border:4px solid #fff;margin-inline:-3%;transform:rotate(-6deg)}
 .fan img:nth-child(2){transform:translateY(-8%);z-index:1}
 .fan img:nth-child(3){transform:rotate(6deg)}
+.fan .cut{width:46%;object-fit:contain;border:0;border-radius:0;margin-inline:-6%}
 .toran{position:relative;left:calc(var(--out)*-1);width:100vw;height:46px;margin:-3px 0 .75rem}
 
 /* Rows and grids of products */
@@ -86,8 +87,11 @@ main{padding-top:1.25rem;min-height:55vh}
 .shelf .pic{position:relative;aspect-ratio:1;border-radius:1.1rem;overflow:hidden;background:var(--tint)}
 .shelf .pic svg{width:76%;height:76%}
 .card .shelf .pic svg{transform:translate(-5%,-7%)}
-.shelf .pic:has(img){background:#fff;border:1px solid var(--line)}
+.shelf .pic:has(img:not(.cut)){background:#fff;border:1px solid var(--line)}
 .shelf .pic img{position:absolute;inset:0;width:100%;height:100%}
+/* Photos without a background sit on the coloured shelf, like the drawings. */
+.cut{filter:drop-shadow(0 .3rem .35rem #14251b40)}
+.card .shelf .pic .cut{inset:0 8% 10% 2%;width:90%;height:90%}
 .card h3{font-size:1.05rem;line-height:1.25}
 h3 button{border:0;background:none;padding:0;text-align:left;font-weight:700}
 .card h3 button{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
@@ -202,6 +206,7 @@ dd{font-weight:700}
 #install{margin-top:2rem}
 
 footer{margin-top:3.5rem}
+.credit{margin-top:1rem;color:var(--soft);font-size:.9rem}
 footer h2{border-top:1px solid var(--line);padding-top:1.5rem}
 footer dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:1rem 2rem;margin-top:.5rem}
 
@@ -303,6 +308,7 @@ dialog::backdrop{background:#14251b8c}
   .hero-pic svg{height:10.5rem}
   .hero-pic{margin-right:-.75rem}
   .fan img{width:52%;margin-inline:-9%;border-width:3px}
+  .fan .cut{width:62%;margin-inline:-14%;border:0}
   h1{font-size:1.6rem}
   .cats{gap:.9rem .6rem}
   .cats a{font-size:.875rem;line-height:1.15}
