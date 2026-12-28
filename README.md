@@ -1,11 +1,36 @@
-# Ganpati-store
-website for mini mart
+# Ganpati Store
 
-Open `index.html` in a browser; there is nothing to build or install.
+Online store for a mini mart: catalogue, customer accounts, orders sent to WhatsApp, and an admin panel.
+It runs on Cloudflare's free plan, which includes the database.
 
-Shop details, products and prices are in `shop.js`. What is there now is sample
-data: replace it, fill in the address, hours, phone and WhatsApp number, then set
-`sample: false` to remove the notice at the top of the page.
+## Put it online (once, about 10 minutes)
 
-Product pictures are drawings from `art.js`. To use a photo instead, add
-`image: "photos/name.jpg"` to the product or category.
+1. Make a free account at https://dash.cloudflare.com.
+2. Go to **Workers & Pages > Create > Import a repository**, connect GitHub and pick this repo.
+   Keep the name `ganpati-store`. Leave the build command empty and the deploy command as `npx wrangler deploy`.
+   The database is created by the first deploy, and the site fills it with the starting catalogue.
+3. Open the new project's **Settings > Variables and Secrets** and add two **Secrets**:
+   - `ADMIN_PASSWORD`: your admin password, 12 characters or more. Don't reuse one.
+   - `APP_SECRET`: 32 or more random characters. Keep a copy somewhere safe and never change it:
+     every customer's PIN stops working if it changes.
+4. Your store is at `https://ganpati-store.<your-name>.workers.dev`. The admin panel is the same address with `#admin` at the end.
+5. In admin, open **Shop details** and add your WhatsApp number. Then go through **Products** and correct the prices.
+
+Later pushes to the branch you connected go live by themselves. They never overwrite your products or orders.
+
+## Good to know
+
+- **Customer login** is name, mobile number and a 6-digit PIN. The number is not checked by SMS, because SMS costs money.
+  When an order arrives on WhatsApp, compare the sender's number with the one in the order.
+- **Forgotten PIN**: the customer messages you from their own number, and you make a new PIN under **Customer PIN**.
+- **Stock**: leave empty if you don't count it. Online orders lower the count, counter sales don't.
+- **Backup**: `npx wrangler d1 export DB --remote --output backup.sql`. The file holds customer details, so keep it private and out of GitHub.
+
+## For developers
+
+Needs Node 22. Copy `.dev.vars.example` to `.dev.vars`, then `npm install` and `npm run dev`.
+
+- `src/worker.js` server and database, `src/seed.js` starting catalogue (used once)
+- `public/` the store; `admin.js` is the admin panel, `art.js` draws products that have no photo
+- `npm test` checks the server on a throwaway database
+- `npm run demo` builds `demo/out`, a practice copy that runs entirely in the browser

@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<p class="sample" id="sample" hidden>Sample products and prices, not the shop's real stock yet.</p>
+<p class="sample" id="sample" hidden>Prices are being updated. The shop will confirm your total.</p>
 <header class="top">
   <a class="brand" href="#store"><span>Ganpati Store</span> <span class="brand-hi" lang="hi">गणपति स्टोर</span></a>
   <label class="search">
@@ -33,11 +33,11 @@
 
 <nav class="dock" aria-label="Main">
   <a href="#store" data-nav="store"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v10h16V10M3 5h18l1 4a3 3 0 0 1-5 1.500 3.500 3.500 0 0 1-5 0 3.500 3.500 0 0 1-5 0A3 3 0 0 1 2 9zM9 20v-6h6v6"/></svg>Store</a>
+  <a href="#orders" data-nav="orders"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12v17l-3-2-3 2-3-2-3 2zM9 9h6M9 13h6"/></svg>Orders</a>
   <a href="#cart" data-nav="cart"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l1 13H4zM8.500 10V7a3.500 3.500 0 0 1 7 0v3"/></svg><b id="badge" hidden></b>Cart</a>
-  <button type="button" id="go-visit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6.500 7-12a7 7 0 0 0-14 0c0 5.500 7 12 7 12z"/><circle cx="12" cy="9" r="2.500"/></svg>Visit</button>
+  <a href="#account" data-nav="account"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.500 3.500-7 8-7s8 2.500 8 7"/></svg><span id="who">Log in</span></a>
 </nav>
 <p class="sr" id="live" role="status"></p>
-<script src="shop.js"></script>
 <script src="art.js"></script>
 <script src="app.js"></script>
 </body>

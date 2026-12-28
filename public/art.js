@@ -75,17 +75,25 @@ const SHAPES = {
   coconut: (a, b) => `<path d="M42 36Q38 12 50 6Q50 18 56 8Q64 20 58 36Z" fill="${b}"/><ellipse cx="50" cy="74" rx="38" ry="41" fill="${a}"/>${lo("M62 35A38 41 0 0 1 50 115Q80 80 62 35Z")}
     <g stroke="${b}" stroke-width="1.800" fill="none" opacity=".7" stroke-linecap="round"><path d="M32 46Q22 70 32 98M46 40Q38 72 46 106M60 42Q60 74 58 104M72 52Q76 74 70 92"/></g><g fill="#3d2210"><circle cx="43" cy="50" r="3"/><circle cx="55" cy="49" r="3"/><circle cx="49" cy="59" r="3.500"/></g>`,
 };
-const draw = ([shape, a, b, t]) => SHAPES[shape](a, b, t);
+const draw = ([shape, a, b, t]) => (SHAPES[shape] || SHAPES.box)(a, b || a, t);
+const imgSrc = (id) => (window.localImage ? window.localImage(id) : "/img/" + id);
+// A product without a photo or its own drawing gets a plain box with its first word on it.
+const artOf = (p) => p.art || ["box", "#3f6f9f", "#ffffff", (p.name.match(/[\p{L}\p{N}]+/u) || [""])[0].slice(0, 9).toUpperCase()];
 const productArt = (p) => p.image
-  ? `<img src="${esc(p.image)}" alt="" loading="lazy">`
-  : `<svg viewBox="-6 0 112 122" aria-hidden="true"><ellipse cx="50" cy="114" rx="42" ry="5" fill="#1b2b3c" opacity=".14"/>${draw(p.art)}</svg>`;
+  ? `<img src="${esc(imgSrc(p.image))}" alt="" loading="lazy">`
+  : `<svg viewBox="-6 0 112 122" aria-hidden="true"><ellipse cx="50" cy="114" rx="42" ry="5" fill="#1b2b3c" opacity=".14"/>${draw(artOf(p))}</svg>`;
 
-// Five products grouped like a shop display: two behind, three in front.
-const categoryArt = (c) => {
-  if (c.image) return `<img src="${esc(c.image)}" alt="" loading="lazy">`;
-  const n = c.products.length;
-  const spots = n > 4 ? [[42, 28, 0.84, 3], [92, 28, 0.84, 4], [14, 74, 0.8, 0], [116, 74, 0.8, 1], [65, 80, 0.78, 2]]
-    : [[35, 24, 0.86, 3 % n], [89, 24, 0.86, 1 % n], [27, 74, 0.82, 0], [101, 74, 0.82, 2 % n]].slice(4 - Math.min(n, 4));
+// Up to five products grouped like a shop display: two behind, three in front.
+const SPOTS = {
+  1: [[62, 50, 0.95, 0]],
+  2: [[28, 58, 0.9, 0], [96, 58, 0.9, 1]],
+  3: [[62, 24, 0.86, 2], [24, 74, 0.82, 0], [104, 74, 0.82, 1]],
+  4: [[35, 24, 0.86, 3], [89, 24, 0.86, 1], [27, 74, 0.82, 0], [101, 74, 0.82, 2]],
+  5: [[42, 28, 0.84, 3], [92, 28, 0.84, 4], [14, 74, 0.8, 0], [116, 74, 0.8, 1], [65, 80, 0.78, 2]],
+};
+const categoryArt = (c, products) => {
+  if (c.image) return `<img src="${esc(imgSrc(c.image))}" alt="" loading="lazy">`;
+  if (!products.length) return "";
   return `<svg viewBox="8 10 194 178" aria-hidden="true"><ellipse cx="105" cy="168" rx="90" ry="8" fill="#1b2b3c" opacity=".12"/>${
-    spots.map(([x, y, s, i]) => `<g transform="translate(${x} ${y}) scale(${s})">${draw(c.products[i].art)}</g>`).join("")}</svg>`;
+    SPOTS[Math.min(products.length, 5)].map(([x, y, s, i]) => `<g transform="translate(${x} ${y}) scale(${s})">${draw(artOf(products[i]))}</g>`).join("")}</svg>`;
 };

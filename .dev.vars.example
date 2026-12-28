@@ -1,0 +1,4 @@
+# For running on your own computer: copy to .dev.vars and change both values.
+# On Cloudflare, add the same two names as secrets instead. Never commit real values.
+ADMIN_PASSWORD="at-least-12-characters"
+APP_SECRET="a-long-random-string-of-32-or-more-characters"
