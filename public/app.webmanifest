@@ -1,7 +1,7 @@
 {
-  "name": "Ganpati Store",
-  "short_name": "Ganpati Store",
-  "description": "Order groceries from Ganpati Store.",
+  "name": "Ganpati Mart",
+  "short_name": "Ganpati Mart",
+  "description": "Order groceries from Ganpati Mart.",
   "id": "/",
   "start_url": "/",
   "scope": "/",

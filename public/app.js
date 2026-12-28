@@ -136,7 +136,7 @@ const payChoices = () => ["cod", ...(DB.shop.upi ? ["upi"] : []), ...(user?.khat
 const howLines = (o) => `<dl class="how">${o.address === null ? "" : `<div><dt>${o.address ? "Deliver to" : "Collect"}</dt><dd>${o.address ? esc(o.address) : "From the shop"}</dd></div>`}<div><dt>Payment</dt><dd>${payName(o)}</dd></div></dl>`;
 const fullNote = () => [wanted.size ? "Please get when in stock: " + [...wanted].map((id) => byId.get(id).name).join(", ") : "", note.trim()].filter(Boolean).join(". ").slice(0, 500);
 const waLink = (o) => {
-  const lines = [o.no ? `Hello Ganpati Store, this is ${o.edited ? "my changed order" : "order"} ${o.no}` + (user ? ` from ${user.name} (${user.phone})` : "") + ":" : "Hello Ganpati Store, my order:",
+  const lines = [o.no ? `Hello Ganpati Mart, this is ${o.edited ? "my changed order" : "order"} ${o.no}` + (user ? ` from ${user.name} (${user.phone})` : "") + ":" : "Hello Ganpati Mart, my order:",
     ...o.items.map((i) => `- ${i.name}${i.size ? ` (${i.size})` : ""} x ${i.qty}: ${rupees(i.price * i.qty)}`),
     ...(o.items.length ? [`Total: ${rupees(o.total)}`] : []), ...(DB.shop.delivery && forDelivery(o) ? [DB.shop.delivery] : []),
     ...(o.address === null ? [] : [o.address ? "Deliver to: " + o.address : "I will collect it from the shop."]), "Payment: " + payName(o), ...(o.note ? ["Note: " + o.note] : [])];
@@ -179,7 +179,7 @@ const placedPage = (o) => `<div class="done"><h1>Order ${o.no} is ${o.edited ? "
 // The QR code is made on this device. Nothing here can see whether the money arrived: the shop checks its UPI app.
 async function showPay(o) {
   if (!window.qrcode) await new Promise((ok, no) => document.head.append(Object.assign(document.createElement("script"), { src: "qr.js", onload: ok, onerror: () => no(new Error("Check your internet and try again.")) })));
-  const link = "upi://pay?" + Object.entries({ pa: upi, pn: "Ganpati Store", am: o.total.toFixed(2), cu: "INR", tn: "Order " + o.no }).map(([k, v]) => `${k}=${encodeURIComponent(v).replace("%40", "@")}`).join("&");
+  const link = "upi://pay?" + Object.entries({ pa: upi, pn: "Ganpati Mart", am: o.total.toFixed(2), cu: "INR", tn: "Order " + o.no }).map(([k, v]) => `${k}=${encodeURIComponent(v).replace("%40", "@")}`).join("&");
   const qr = qrcode(0, "M");
   qr.addData(link); qr.make();
   const d = $("pay");
@@ -213,7 +213,7 @@ let installer = null;
 const installed = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone;
 const isApple = /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 const installPanel = () => installed() || !document.querySelector("link[rel=manifest]") || !(installer || isApple) ? "" : `<div class="panel" id="install"><h2>Install the app</h2>${installer
-  ? `<p>Puts Ganpati Store on your home screen. It's free and takes almost no space.</p><button type="button" class="go" data-act="install">Install</button>`
+  ? `<p>Puts Ganpati Mart on your home screen. It's free and takes almost no space.</p><button type="button" class="go" data-act="install">Install</button>`
   : `<p>In Safari, tap the Share button, then <b>Add to Home Screen</b>.</p>`}</div>`;
 addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installer = e; if (["", "#store", "#account"].includes(location.hash) && !$("search").value && !$("view").contains(document.activeElement)) render(); });
 addEventListener("appinstalled", () => { installer = null; $("install")?.remove(); closeOffer({ have: true }); });
@@ -228,7 +228,7 @@ function offerApp() {
   const o = offered(), page = location.hash.slice(1), calmPage = !["cart", "account", "admin"].includes(page) && !justPlaced && !$("pay").open && !document.activeElement?.matches("input, textarea, select");
   if (installed() || !document.querySelector("link[rel=manifest]") || !$("getapp").hidden || !calmPage || document.hidden || Date.now() < (o.next || 0)) return;
   if (!installer && !(isApple && !inOtherApp && !o.have && !user?.app)) return;
-  $("getapp").innerHTML = `<img src="icons/192.png" width="56" height="56" alt=""><div><h2>Get the Ganpati Store app</h2><p>${installer ? "Opens in one tap. Free, and takes almost no space." : "Tap the Share button, then <b>Add to Home Screen</b>. It's free."}</p></div>
+  $("getapp").innerHTML = `<img src="icons/192.png" width="56" height="56" alt=""><div><h2>Get the Ganpati Mart app</h2><p>${installer ? "Opens in one tap. Free, and takes almost no space." : "Tap the Share button, then <b>Add to Home Screen</b>. It's free."}</p></div>
     <div class="offer-end">${installer ? `<button type="button" class="go" data-offer="install">Install</button>` : `<button type="button" class="go plain" data-offer="have">I have it</button>`}<button type="button" class="go plain" data-offer="later">Not now</button></div>`;
   $("getapp").hidden = false;
   if (!calm.matches) $("getapp").animate([{ transform: "translateY(1.5rem)", opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 220, easing: "ease-out" });
@@ -273,7 +273,7 @@ async function render() {
   }
   if (mine !== turn) return; // the visitor has already moved on
   $("view").innerHTML = notices(page) + html;
-  document.title = `${q ? "Search" : { cart: "Your cart", orders: "Your orders", account: "Account" }[page] || c?.name || "Shop groceries"} | Ganpati Store`;
+  document.title = `${q ? "Search" : { cart: "Your cart", orders: "Your orders", account: "Account" }[page] || c?.name || "Shop groceries"} | Ganpati Mart`;
   document.querySelectorAll("[data-nav]").forEach((a) => a.dataset.nav === nav ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
   badge();
 }
@@ -286,7 +286,7 @@ function badge() {
   bar.firstElementChild.textContent = `${things(n)}, ${rupees(n ? total() : 0)}`;
 }
 function openAdmin() {
-  document.title = "Admin | Ganpati Store";
+  document.title = "Admin | Ganpati Mart";
   if (window.admin) return window.admin();
   const css = Object.assign(document.createElement("link"), { rel: "stylesheet", href: "admin.css" });
   const js = Object.assign(document.createElement("script"), { src: "admin.js", onload: () => window.admin() });

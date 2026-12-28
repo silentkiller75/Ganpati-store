@@ -1,4 +1,4 @@
-# Ganpati Store
+# Ganpati Mart
 
 Online store for a mini mart: catalogue, customer accounts, orders sent to WhatsApp, and an admin panel.
 It runs on Cloudflare's free plan, which includes the database.
@@ -7,7 +7,7 @@ It runs on Cloudflare's free plan, which includes the database.
 
 1. Make a free account at https://dash.cloudflare.com.
 2. Go to **Workers & Pages > Create > Import a repository**, connect GitHub and pick this repo.
-   Keep the name `ganpati-store`. Leave the build command empty and the deploy command as `npx wrangler deploy`.
+   Keep the name `ganpati-store`, even though the shop is called Ganpati Mart: another name would start a new, empty store. Leave the build command empty and the deploy command as `npx wrangler deploy`.
    The database is created by the first deploy, and the site fills it with the starting catalogue.
 3. Open the new project's **Settings > Variables and Secrets** and add two values. Choose the type **Secret** for both, not Text:
    - `ADMIN_PASSWORD`: your admin password, 12 characters or more. Don't reuse one.

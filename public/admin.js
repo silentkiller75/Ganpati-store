@@ -100,7 +100,7 @@
   const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
   // Writes the whole database as SQL that recreates it. Pictures go in pieces, because one statement can't be over 100 KB.
   const backup = async () => {
-    const { tables, make, images } = await api("GET", "/admin/backup"), out = [`-- Ganpati Store backup, ${new Date().toISOString()}. Private: it holds customer details.\n`];
+    const { tables, make, images } = await api("GET", "/admin/backup"), out = [`-- Ganpati Mart backup, ${new Date().toISOString()}. Private: it holds customer details.\n`];
     for (const m of make) if (m.type === "table") out.push(`DROP TABLE IF EXISTS ${m.name};\n`);
     for (const m of make) out.push(m.sql + ";\n");
     for (const t of tables) for (let after = 0; ;) {
@@ -250,7 +250,7 @@
       <div><label class="a-tick"><input type="checkbox" data-u="verified" ${u.verified ? "checked" : ""}>Number checked</label><br><label class="a-tick"><input type="checkbox" data-u="khata" ${u.khata ? "checked" : ""}>Udhaar</label><br><label class="a-tick"><input type="checkbox" data-u="blocked" ${u.blocked ? "checked" : ""}>Blocked</label></div>
       <div><div class="a-khata" ${u.khata ? "" : "hidden"}><label>Udhaar limit ₹<input type="number" data-u="khata_limit" min="0" step="1" inputmode="numeric" value="${u.khata_limit ?? ""}" placeholder="No limit"></label><p class="size">Not paid on this site: ${rupees(u.owes)}</p>
         <input type="url" data-u="khata_link" value="${esc(u.khata_link)}" placeholder="Khatabook link (optional)" aria-label="Khatabook link for ${esc(u.name)}"></div></div>
-      <div class="a-side">${u.app || window.localServer ? "" : `<a class="btn" href="${waTo(u.phone, `Hello ${u.name}, Ganpati Store now has a free app. Open this link and tap Install: ${location.origin}/`)}" target="_blank" rel="noopener">Send app link</a>`}<button type="button" class="btn" data-a="pin">New PIN</button></div><p class="notice pin" role="status" hidden></p></li>`).join("") || `<li class="sub">${q ? "Nobody matches." : "No customers yet."}</li>`;
+      <div class="a-side">${u.app || window.localServer ? "" : `<a class="btn" href="${waTo(u.phone, `Hello ${u.name}, Ganpati Mart now has a free app. Open this link and tap Install: ${location.origin}/`)}" target="_blank" rel="noopener">Send app link</a>`}<button type="button" class="btn" data-a="pin">New PIN</button></div><p class="notice pin" role="status" hidden></p></li>`).join("") || `<li class="sub">${q ? "Nobody matches." : "No customers yet."}</li>`;
   };
   const savePerson = async (input) => {
     const li = input.closest("[data-id]"), u = people.find((x) => x.id === li.dataset.id), box = li.querySelector('[data-u="khata"]'), seen = li.querySelector('[data-u="verified"]'), stop = li.querySelector('[data-u="blocked"]'), max = li.querySelector('[data-u="khata_limit"]'), link = li.querySelector('[data-u="khata_link"]');
@@ -264,7 +264,7 @@
   const updateText = (o) => {
     const money = rupees(o.total), what = { new: `we have received your ${o.edited ? "changed " : ""}order ${o.no} for ${money}.`, done: `your order ${o.no} is delivered and paid. Thank you for shopping with us!`, cancelled: `your order ${o.no} has been cancelled.` }[o.status];
     const ask = o.pay === "upi" && !o.paid && o.status !== "cancelled" && data.shop.upi ? ` Please pay ${money} by UPI to ${data.shop.upi} and send the screenshot here.` : "";
-    return `Hello ${o.name}, ${what}${ask}\n- Ganpati Store`;
+    return `Hello ${o.name}, ${what}${ask}\n- Ganpati Mart`;
   };
   const orderRow = (o) => `<li class="order" data-no="${o.no}"><div class="order-top"><h2>Order ${o.no}</h2><span class="status ${o.status}">${STATUS[o.status]}</span></div>
     <p>${esc(o.name)}${o.phone ? `, <a href="tel:+91${o.phone}">${o.phone}</a>${o.verified ? ` <span class="ok">Number checked</span>` : ""}${o.blocked ? ` <span class="low">Blocked</span>` : ""}` : ""}</p><p class="sub">${when(o.created)}</p>
