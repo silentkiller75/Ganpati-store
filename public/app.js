@@ -131,18 +131,17 @@ const results = (q) => {
 const forDelivery = (o) => o.address !== ""; // "" means the customer collects it
 const deliveryLine = (o) => (DB.shop.delivery && forDelivery(o) ? `<p class="delivery">${esc(DB.shop.delivery)}</p>` : "");
 const PAY = { cod: "Cash on delivery", upi: "UPI in advance", khata: "Udhaar" };
-const payName = (o) => (o.pay === "cod" && !forDelivery(o) ? "Cash at the shop" : PAY[o.pay]) + (o.pay === "upi" && o.no ? (o.paid || o.status === "done" ? ", paid" : ", not confirmed yet") : "");
+const payName = (o) => (o.pay === "cod" && !forDelivery(o) ? "Cash at the shop" : PAY[o.pay]) + (o.pay === "upi" ? (o.paid || o.status === "done" ? ", paid" : ", not confirmed yet") : "");
 const payChoices = () => ["cod", ...(DB.shop.upi ? ["upi"] : []), ...(user?.khata ? ["khata"] : [])];
 const howLines = (o) => `<dl class="how">${o.address === null ? "" : `<div><dt>${o.address ? "Deliver to" : "Collect"}</dt><dd>${o.address ? esc(o.address) : "From the shop"}</dd></div>`}<div><dt>Payment</dt><dd>${payName(o)}</dd></div></dl>`;
 const fullNote = () => [wanted.size ? "Please get when in stock: " + [...wanted].map((id) => byId.get(id).name).join(", ") : "", note.trim()].filter(Boolean).join(". ").slice(0, 500);
 const waLink = (o) => {
-  const lines = [o.no ? `Hello Ganpati Mart, this is ${o.edited ? "my changed order" : "order"} ${o.no}` + (user ? ` from ${user.name} (${user.phone})` : "") + ":" : "Hello Ganpati Mart, my order:",
+  const lines = [`Hello Ganpati Mart, this is ${o.edited ? "my changed order" : "order"} ${o.no} from ${user.name} (${user.phone}):`,
     ...o.items.map((i) => `- ${i.name}${i.size ? ` (${i.size})` : ""} x ${i.qty}: ${rupees(i.price * i.qty)}`),
     ...(o.items.length ? [`Total: ${rupees(o.total)}`] : []), ...(DB.shop.delivery && forDelivery(o) ? [DB.shop.delivery] : []),
     ...(o.address === null ? [] : [o.address ? "Deliver to: " + o.address : "I will collect it from the shop."]), "Payment: " + payName(o), ...(o.note ? ["Note: " + o.note] : [])];
   return `https://wa.me/${DB.shop.whatsapp}?text=${encodeURIComponent(lines.join("\n")).replace(/'/g, "%27")}`;
 };
-const cartOrder = () => ({ items: [...cart].map(([id, qty]) => ({ ...byId.get(id), qty })), total: total(), note: fullNote(), address: deliver ? address.trim() || "(I will send my address)" : "", pay: payChoices().includes(pay) ? pay : "cod" });
 const pickChat = () => (DB.shop.whatsapp ? "" : " WhatsApp will ask you to pick the shop's chat.");
 const radio = (name, value, now, label, hint) => `<label class="pick"><input type="radio" name="${name}" value="${value}" ${value === now ? "checked" : ""}><span>${label}${hint ? `<small>${hint}</small>` : ""}</span></label>`;
 const checkout = () => `<fieldset><legend>How do you want it?</legend>${radio("deliver", "yes", deliver ? "yes" : "no", "Deliver it")}${radio("deliver", "no", deliver ? "yes" : "no", "I'll collect it")}</fieldset>
@@ -164,8 +163,7 @@ const cartPage = () => {
     ${checkout()}
     <label for="note">Anything else?</label><textarea id="note" rows="3" maxlength="300" placeholder="A brand, a size, something not listed">${esc(note)}</textarea>
     ${DB.shop.closed ? `<p class="notice">${closedText()}</p>` : user ? `<button type="button" class="go" data-act="place">${editing ? "Save changes" : "Place order"}</button><p class="error" id="error" role="alert"></p><p class="hint">${editing ? "Uses today's prices." : `Next, you send it to the shop on WhatsApp.${DB.shop.editMinutes ? ` You can change it for ${DB.shop.editMinutes} ${DB.shop.editMinutes === 1 ? "minute" : "minutes"}.` : ""}`}</p>`
-      : `<button type="button" class="go" data-act="login">Log in to order</button><p class="hint">Your orders are saved to your account.</p>
-         <p class="links"><a id="guest" href="${waLink(cartOrder())}" target="_blank" rel="noopener">Order on WhatsApp without an account</a></p>`}
+      : `<button type="button" class="go" data-act="login">Log in to order</button><p class="hint">New here? Make a free account with your name and WhatsApp number. Your cart stays as it is.</p>`}
     ${editing ? keep : `<p class="links"><button type="button" data-act="clear">Empty cart</button></p>`}</aside></div>`;
 };
 const STATUS = { new: "Placed", done: "Paid", cancelled: "Cancelled" };
@@ -389,7 +387,7 @@ $("view").addEventListener("click", async (e) => {
   const same = [...$("view").querySelectorAll("[data-act]")].filter((x) => x.dataset.p === id && !x.disabled);
   (same.find((x) => x.dataset.act === act) || same[0] || $("view")).focus({ preventScroll: true });
 });
-$("view").addEventListener("input", (e) => { if (["note", "address"].includes(e.target.id)) { e.target.id === "note" ? (note = e.target.value) : (address = e.target.value); save(); if ($("guest")) $("guest").href = waLink(cartOrder()); } });
+$("view").addEventListener("input", (e) => { if (["note", "address"].includes(e.target.id)) { e.target.id === "note" ? (note = e.target.value) : (address = e.target.value); save(); } });
 $("view").addEventListener("change", async (e) => {
   if (e.target.id === "sort") { sift.sort = e.target.value; return resift(); }
   const { name, value } = e.target;

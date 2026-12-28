@@ -127,7 +127,7 @@ function Report({ kit, start }) {
           {(r.days.length > 0 || r.cancelled > 0) && <div className="a-jobs"><button type="button" className="btn" onClick={() => kit.showOrders({ ...look, ...(zoom ? { period: "dates", from: kit.iso(from), to: kit.iso(to - 1) } : {}) })}>See these orders</button>
             <button type="button" className="btn" disabled={making} onClick={async () => { setMaking(true); await kit.excel(filter, `${kit.iso(from)}-to-${kit.iso(to - 1)}`); setMaking(false); }}>{making ? "Preparing…" : "Download for Excel"}</button></div>}
         </div>}
-      <p className="hint">Counts orders placed on this website that weren't cancelled. Counter sales, delivery charges and orders sent without an account aren't included.</p>
+      <p className="hint">Counts orders placed on this website that weren't cancelled. Counter sales and delivery charges aren't included.</p>
     </section>
   </>;
 }
