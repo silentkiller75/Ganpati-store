@@ -80,11 +80,12 @@ const results = (q) => {
 };
 
 // ---- cart and orders ----
+const deliveryLine = () => (DB.shop.delivery ? `<p class="delivery">${esc(DB.shop.delivery)}</p>` : "");
 const fullNote = () => [wanted.size ? "Please get when in stock: " + [...wanted].map((id) => byId.get(id).name).join(", ") : "", note.trim()].filter(Boolean).join(". ").slice(0, 500);
 const waLink = (o) => {
   const lines = [o.no ? `Hello Ganpati Store, this is order ${o.no}` + (user ? ` from ${user.name} (${user.phone})` : "") + ":" : "Hello Ganpati Store, my order:",
     ...o.items.map((i) => `- ${i.name}${i.size ? ` (${i.size})` : ""} x ${i.qty}: ${rupees(i.price * i.qty)}`),
-    ...(o.items.length ? [`Total: ${rupees(o.total)}`] : []), ...(o.note ? ["Note: " + o.note] : [])];
+    ...(o.items.length ? [`Total: ${rupees(o.total)}`] : []), ...(DB.shop.delivery ? [DB.shop.delivery] : []), ...(o.note ? ["Note: " + o.note] : [])];
   return `https://wa.me/${DB.shop.whatsapp}?text=${encodeURIComponent(lines.join("\n")).replace(/'/g, "%27")}`;
 };
 const cartOrder = () => ({ items: [...cart].map(([id, qty]) => ({ ...byId.get(id), qty })), total: total(), note: fullNote() });
@@ -96,7 +97,7 @@ const cartPage = () => {
     return `<li><div class="thumb">${productArt(p)}</div><div class="what"><h2>${esc(p.name)}</h2><p>${esc(p.size)}${p.size ? ", " : ""}${q ? rupees(p.price) + " each" : "out of stock"}</p></div>
       <div class="ctl">${control(p)}</div><b class="sum">${q ? rupees(p.price * q) : ""}</b></li>`;
   }).join("")}</ul>
-  <aside class="bill"><p class="total"><span>Total</span><b>${rupees(total())}</b></p>${saved() > 0 ? `<p class="ok">You save ${rupees(saved())}</p>` : ""}
+  <aside class="bill"><p class="total"><span>Total</span><b>${rupees(total())}</b></p>${deliveryLine()}${saved() > 0 ? `<p class="ok">You save ${rupees(saved())}</p>` : ""}
     <label for="note">Anything else?</label><textarea id="note" rows="3" maxlength="300" placeholder="A brand, a size, something not listed">${esc(note)}</textarea>
     ${user ? `<button type="button" class="go" data-act="place">Place order</button><p class="error" id="error" role="alert"></p><p class="hint">Next, you send it to the shop on WhatsApp.</p>`
       : `<button type="button" class="go" data-act="login">Log in to order</button><p class="hint">Your orders are saved to your account.</p>
@@ -106,7 +107,7 @@ const cartPage = () => {
 const STATUS = { new: "Placed", packed: "Packed", done: "Completed", cancelled: "Cancelled" };
 const orderCard = (o) => `<li class="order"><div class="order-top"><h2>Order ${o.no}</h2><span class="status ${o.status}">${STATUS[o.status]}</span></div><p class="sub">${when(o.created)}</p>
   <ul>${o.items.map((i) => `<li><span>${esc(i.name)} <span class="size">${esc(i.size)} × ${i.qty}</span></span><b>${rupees(i.price * i.qty)}</b></li>`).join("")}</ul>
-  ${o.note ? `<p class="size">${esc(o.note)}</p>` : ""}<p class="total"><span>Total</span><b>${rupees(o.total)}</b></p>
+  ${o.note ? `<p class="size">${esc(o.note)}</p>` : ""}<p class="total"><span>Total</span><b>${rupees(o.total)}</b></p>${deliveryLine()}
   ${o.status === "cancelled" ? "" : `<p class="links"><a href="${waLink(o)}" target="_blank" rel="noopener">Send on WhatsApp</a>${o.status === "new" ? `<button type="button" data-act="cancel" data-no="${o.no}">Cancel order</button>` : ""}</p>`}</li>`;
 const placedPage = (o) => `<div class="done"><h1>Order ${o.no} is saved</h1><p>Send it to the shop on WhatsApp so they start on it.${pickChat()}</p>
   <a class="go" href="${waLink(o)}" target="_blank" rel="noopener">Send on WhatsApp</a></div>`;

@@ -4,6 +4,8 @@ import { CATEGORIES, PRODUCTS } from "./seed.js";
 
 const DAY = 86400;
 const CUSTOMER_DAYS = 60, ADMIN_DAYS = 7;
+// Shown after the total on every order. The owner can change it in Shop details.
+const DELIVERY = "Delivery charge of ₹4 to ₹5 will be added after the order.";
 const STATUSES = ["new", "packed", "done", "cancelled"];
 
 const TABLES = [
@@ -148,12 +150,12 @@ let cached = { at: 0 };
 async function catalogue(db, fresh) {
   if (!fresh && Date.now() - cached.at < 10000) return cached.data;
   const [shop, cats, prods] = await db.batch([
-    db.prepare(`SELECT key, value FROM shop WHERE key IN ('address','hours','phone','whatsapp')`),
+    db.prepare(`SELECT key, value FROM shop WHERE key IN ('address','hours','phone','whatsapp','delivery')`),
     db.prepare(`SELECT id, name, tint, image FROM categories ORDER BY pos`),
     db.prepare(`SELECT id, cat, name, hi, size, mrp, price, stock, image, art, checked FROM products ORDER BY pos`),
   ]);
   const data = {
-    shop: { address: "", hours: "", phone: "", whatsapp: "", ...Object.fromEntries(shop.results.map((r) => [r.key, r.value])) },
+    shop: { address: "", hours: "", phone: "", whatsapp: "", delivery: DELIVERY, ...Object.fromEntries(shop.results.map((r) => [r.key, r.value])) },
     categories: cats.results,
     products: prods.results.map((p) => ({ ...p, art: p.art ? JSON.parse(p.art) : null })),
   };
@@ -344,7 +346,7 @@ const routes = {
   "PUT /api/admin/shop": async ({ env, body }) => {
     const whatsapp = String(body.whatsapp ?? "").replace(/\D/g, "").replace(/^0?(?=\d{10}$)/, "91");
     if (whatsapp && !/^\d{11,15}$/.test(whatsapp)) throw new Fail(400, "Enter the full WhatsApp number.");
-    const v = { address: text(body.address, 300, "Address"), hours: text(body.hours, 120, "Hours"), phone: text(body.phone, 30, "Phone"), whatsapp };
+    const v = { address: text(body.address, 300, "Address"), hours: text(body.hours, 120, "Hours"), phone: text(body.phone, 30, "Phone"), whatsapp, delivery: text(body.delivery, 200, "Delivery line") };
     await env.DB.batch(Object.entries(v).map(([k, x]) => env.DB.prepare(`INSERT INTO shop (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = ?2`).bind(k, x)));
     return reply({ ok: true });
   },

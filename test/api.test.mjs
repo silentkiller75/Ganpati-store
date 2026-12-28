@@ -119,6 +119,13 @@ try {
     await admin.go("DELETE", "/api/admin/products/" + id);
     assert.equal((await admin.go("DELETE", "/api/admin/categories/" + cat)).status, 200);
   });
+  await test("delivery line: there by default, owner can change or remove it", async () => {
+    assert.match((await guest.go("GET", "/api/shop")).shop.delivery, /₹4 to ₹5/);
+    for (const delivery of ["Free delivery", ""]) {
+      assert.equal((await admin.go("PUT", "/api/admin/shop", { delivery })).status, 200);
+      assert.equal((await guest.go("GET", "/api/shop")).shop.delivery, delivery);
+    }
+  });
   await test("PIN guessing is locked after 5 tries, even with the right PIN", async () => {
     const bad = new Browser(), rs = [];
     for (let i = 0; i < 6; i++) rs.push((await bad.go("POST", "/api/login", { phone: "9123456780", pin: "00000" + i })).status);

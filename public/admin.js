@@ -62,7 +62,7 @@
     },
     shop() {
       const s = data.shop, f = (k, l, t, h) => `<label for="s-${k}">${l}</label><input id="s-${k}" name="${k}" value="${esc(s[k])}" type="${t}" maxlength="300">${h ? `<p class="hint">${h}</p>` : ""}`;
-      body(`<form class="panel" id="shop-form">${f("whatsapp", "WhatsApp number for orders", "tel", "Orders open a chat with this number.")}${f("phone", "Phone shown to customers", "tel")}${f("address", "Address", "text")}${f("hours", "Opening hours", "text", "For example: 7 am to 10 pm, every day")}<button class="go">Save</button></form>`);
+      body(`<form class="panel" id="shop-form">${f("whatsapp", "WhatsApp number for orders", "tel", "Orders open a chat with this number.")}${f("phone", "Phone shown to customers", "tel")}${f("address", "Address", "text")}${f("hours", "Opening hours", "text", "For example: 7 am to 10 pm, every day")}${f("delivery", "Delivery line", "text", "Shown after the total on every order. Leave empty to hide it.")}<button class="go">Save</button></form>`);
     },
     customers() {
       body(`<form class="panel" id="pin-form"><h2>Give a customer a new PIN</h2><p>Do this only when they message you <b>from their own number</b> on WhatsApp. Anyone else asking could be trying to see their orders.</p>
@@ -75,7 +75,7 @@
     ${o.status === "cancelled" ? `<span class="status cancelled">Cancelled</span>` : `<select data-o="status" aria-label="Status of order ${o.no}">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${k === o.status ? "selected" : ""}>${v}</option>`).join("")}</select>`}</div>
     <p>${esc(o.name)}${o.phone ? `, <a href="tel:+91${o.phone}">${o.phone}</a> · <a href="https://wa.me/91${o.phone}" target="_blank" rel="noopener">WhatsApp</a>` : ""}</p><p class="sub">${when(o.created)}</p>
     <ul>${o.items.map((i) => `<li><span>${esc(i.name)} <span class="size">${esc(i.size)} × ${i.qty}</span></span><b>${rupees(i.price * i.qty)}</b></li>`).join("")}</ul>
-    ${o.note ? `<p class="notice">${esc(o.note)}</p>` : ""}<p class="total"><span>Total</span><b>${rupees(o.total)}</b></p></li>`;
+    ${o.note ? `<p class="notice">${esc(o.note)}</p>` : ""}<p class="total"><span>Total</span><b>${rupees(o.total)}</b></p>${data.shop.delivery ? `<p class="delivery">${esc(data.shop.delivery)}</p>` : ""}</li>`;
   const drawOrders = (more) => {
     const open = orders.filter((o) => o.status === "new").length;
     body(`<p class="sub">${orders.length ? `${open} waiting to be packed. This list updates every 30 seconds.` : "No orders yet. They appear here as customers place them."}</p><ul class="orders">${orders.map(orderRow).join("")}</ul>

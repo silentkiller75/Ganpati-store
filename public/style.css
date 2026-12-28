@@ -162,3 +162,4 @@ dd{font-weight:700}
 .status{font-weight:700;border-radius:.5rem;padding:.1rem .6rem;background:#e7eef6}
 .status.packed{background:#fff3d6}.status.done{background:var(--mint);color:var(--green);border:0;margin:0;max-width:none;box-shadow:none}.status.cancelled{background:#f0efea;color:var(--soft)}
 footer dl{grid-template-columns:repeat(auto-fit,minmax(14rem,1fr))}
+.delivery{color:var(--soft);margin-top:.15rem}
