@@ -2,54 +2,42 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ganpati Store: make your grocery list</title>
-<meta name="description" content="Make your grocery list and send it to Ganpati Store on WhatsApp.">
-<meta name="theme-color" content="#b3161b">
-<link rel="preload" href="fonts/rozha-one-latin-400-normal.woff2" as="font" type="font/woff2" crossorigin>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Ganpati Store</title>
+<meta name="description" content="Pick your groceries and send the order to Ganpati Store on WhatsApp.">
+<meta name="theme-color" content="#faf9f4">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header class="sign">
-  <div class="sign-frame">
-    <p class="sign-hi" lang="hi">गणपति स्टोर</p>
-    <h1>Ganpati Store</h1>
-    <p class="sign-sub">Mini mart</p>
-  </div>
+<p class="sample" id="sample" hidden>Sample products and prices, not the shop's real stock yet.</p>
+<header class="top">
+  <a class="brand" href="#/"><span>Ganpati Store</span> <span class="brand-hi" lang="hi">गणपति स्टोर</span></a>
+  <label class="search">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16.500 16.500 4.500 4.500"/></svg>
+    <span class="sr">Search the store</span>
+    <input id="search" type="search" placeholder="Search atta, soap, biscuits" autocomplete="off">
+  </label>
 </header>
 
-<dl class="facts">
-  <div><dt>Address</dt><dd data-shop="address"></dd></div>
-  <div><dt>Open</dt><dd data-shop="hours"></dd></div>
-  <div><dt>Phone</dt><dd data-shop="phone"></dd></div>
-</dl>
+<main id="view" tabindex="-1"><noscript>This shop page needs JavaScript. Please turn it on, or visit the shop.</noscript></main>
 
-<main>
-  <section class="shelves" aria-labelledby="shelves-title">
-    <h2 id="shelves-title">What do you need today?</h2>
-    <p class="lead">Tap + to put things on your list, then send it to the shop on WhatsApp.</p>
-    <noscript><p>The list needs JavaScript. Please turn it on, or visit the shop.</p></noscript>
-    <div id="shelves"></div>
-  </section>
+<footer id="visit">
+  <h2>Visit the shop</h2>
+  <dl>
+    <div><dt>Address</dt><dd data-shop="address"></dd></div>
+    <div><dt>Open</dt><dd data-shop="hours"></dd></div>
+    <div><dt>Phone</dt><dd data-shop="phone"></dd></div>
+  </dl>
+</footer>
 
-  <aside class="slip" id="slip" tabindex="-1" aria-labelledby="slip-title">
-    <h2 id="slip-title">Your list</h2>
-    <p id="slip-empty">Nothing here yet.</p>
-    <ul id="slip-items"></ul>
-    <label for="note">Anything else?</label>
-    <textarea id="note" rows="2" placeholder="A brand, a size, something not listed"></textarea>
-    <button class="send" id="send" type="button">Send on WhatsApp</button>
-    <div class="slip-more">
-      <button id="copy" type="button">Copy list</button>
-      <button id="clear" type="button">Clear</button>
-    </div>
-    <p class="hint" id="hint"></p>
-    <p class="status" id="status" role="status"></p>
-  </aside>
-</main>
-
-<a class="slip-bar" id="slip-bar" href="#slip" hidden></a>
+<nav class="dock" aria-label="Main">
+  <a href="#/" data-nav="store"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v10h16V10M3 5h18l1 4a3 3 0 0 1-5 1.500 3.500 3.500 0 0 1-5 0 3.500 3.500 0 0 1-5 0A3 3 0 0 1 2 9zM9 20v-6h6v6"/></svg>Store</a>
+  <a href="#/cart" data-nav="cart"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l1 13H4zM8.500 10V7a3.500 3.500 0 0 1 7 0v3"/></svg><b id="badge" hidden></b>Cart</a>
+  <button type="button" id="go-visit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6.500 7-12a7 7 0 0 0-14 0c0 5.500 7 12 7 12z"/><circle cx="12" cy="9" r="2.500"/></svg>Visit</button>
+</nav>
+<p class="sr" id="live" role="status"></p>
 <script src="shop.js"></script>
+<script src="art.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
