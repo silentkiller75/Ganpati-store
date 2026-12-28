@@ -113,17 +113,18 @@
       if (r && $("r-body") && want === period) $("r-body").innerHTML = report(r);
     },
     async customers() {
-      body(`<p class="sub">Tick “Udhaar” for people you give credit to. Only they can choose it when ordering.</p><div class="a-tools two"><input id="p-find" type="search" placeholder="Find by name or number" aria-label="Find a customer"></div><ul class="a-rows a-people" id="p-rows"></ul>`);
+      body(`<p class="sub">Tick “Udhaar” for people you give credit to. Only they can choose it when ordering.</p><div class="a-tools two"><input id="p-find" type="search" placeholder="Find by name or number" aria-label="Find a customer"></div><ul class="a-rows a-people" id="p-rows"></ul><button type="button" class="btn" id="p-more" data-a="more-people" hidden>Show more customers</button>`);
       await findPeople("");
     },
   };
 
   // ---- customers and udhaar ----
   let asked = 0;
-  const findPeople = async (q) => {
-    const mine = ++asked, r = await run(() => api("GET", "/admin/customers?q=" + encodeURIComponent(q)));
+  const findPeople = async (q, skip = 0) => {
+    const mine = ++asked, r = await run(() => api("GET", `/admin/customers?q=${encodeURIComponent(q)}&skip=${skip}`));
     if (!r || mine !== asked || !$("p-rows")) return;
-    people = r.customers;
+    people = skip ? [...people, ...r.customers] : r.customers;
+    $("p-more").hidden = !r.more;
     $("p-rows").innerHTML = people.map((u) => `<li data-id="${u.id}"><div><h2>${esc(u.name)}</h2><p class="size"><a href="tel:+91${u.phone}">${u.phone}</a> · ${u.orders} ${u.orders === 1 ? "order" : "orders"}</p>${u.address ? `<p class="size">${esc(u.address)}</p>` : ""}</div>
       <div><label class="a-tick"><input type="checkbox" data-u="verified" ${u.verified ? "checked" : ""}>Number checked</label><br><label class="a-tick"><input type="checkbox" data-u="khata" ${u.khata ? "checked" : ""}>Udhaar</label></div>
       <input type="url" data-u="khata_link" value="${esc(u.khata_link)}" placeholder="Khatabook link (optional)" aria-label="Khatabook link for ${esc(u.name)}" ${u.khata ? "" : "hidden"}>
@@ -214,6 +215,7 @@
     <label><span>Stock</span><input type="number" data-f="stock" min="0" step="1" inputmode="numeric" value="${p.stock ?? ""}" placeholder="any" aria-label="Stock of ${esc(p.name)}"></label>
     <button type="button" class="btn" data-a="edit" aria-label="Edit ${esc(p.name)}">Edit</button></li>`;
   const rows = () => {
+    if (!$("a-rows")) return;
     const list = shown();
     $("a-rows").innerHTML = list.map(row).join("") || `<li class="sub">Nothing matches.</li>`;
     counted();
@@ -264,7 +266,8 @@
       c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
       const g = c.getContext("2d");
       g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
-      return await new Promise((ok) => c.toBlob(ok, "image/jpeg", 0.82));
+      const as = (type) => new Promise((ok) => c.toBlob(ok, type, 0.82)), small = await as("image/webp");
+      return small?.type === "image/webp" ? small : await as("image/jpeg"); // some iPhones can't make WebP
     } finally { URL.revokeObjectURL(url); }
   };
   const upload = async (file) => (await api("POST", "/admin/image", await shrink(file))).id;
@@ -289,6 +292,7 @@
   const acts = {
     tab: (b) => { tab = b.dataset.v; frame(); view.querySelector(`[data-v=${tab}]`).focus(); },
     logout: async () => { await run(() => api("POST", "/admin/logout", {})); data = null; login(); },
+    "more-people": () => findPeople($("p-find").value, people.length),
     refill: () => { find = ""; inCategory = ""; only = "low"; tab = "products"; frame(); },
     period: (b) => { period = b.dataset.v; screens.report(); },
     show: (b) => { show = b.dataset.v; refreshOrders(); },
@@ -342,7 +346,7 @@
   on("input", (e) => {
     const t = e.target;
     if (t.id === "p-find") { clearTimeout(typing); typing = setTimeout(() => findPeople(t.value), 300); }
-    if (t.id === "a-find") { find = t.value; rows(); }
+    if (t.id === "a-find") { find = t.value; clearTimeout(typing); typing = setTimeout(rows, 150); }
     if (t.id === "e-mrp" || t.id === "e-off") { const m = Number($("e-mrp").value); if (m > 0) $("e-price").value = discounted(m, Number($("e-off").value)); }
     if (t.id === "e-price") { const m = Number($("e-mrp").value), n = Number(t.value); if (m > 0 && n > 0 && n <= m) $("e-off").value = percent({ mrp: m, price: n }); }
   });

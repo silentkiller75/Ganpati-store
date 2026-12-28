@@ -36,6 +36,9 @@ Later pushes to the branch you connected go live by themselves. They never overw
   udhaar order into Khatabook yourself and tick **Written in Khatabook**.
 - **App**: customers can install the store from **Account** or the bottom of the store page. It updates by itself.
 - **Backup**: `npx wrangler d1 export DB --remote --output backup.sql`. The file holds customer details, so keep it private and out of GitHub.
+- **Undo a database mistake**: Cloudflare keeps the last 7 days on the free plan. `npx wrangler d1 time-travel restore DB --timestamp=UNIX_TIME` puts the whole database back to that minute, so anything saved after it is lost.
+- **Undo a bad release**: in Cloudflare open the project, then **Deployments**, and roll back to the version before. The database is not changed by this.
+- **Logs**: each request writes one line with its kind, result and time taken (`ms`). Names, numbers and searches are never written.
 
 ## For developers
 
@@ -43,5 +46,5 @@ Needs Node 22. Copy `.dev.vars.example` to `.dev.vars`, then `npm install` and `
 
 - `src/worker.js` server and database, `src/seed.js` starting catalogue (used once)
 - `public/` the store; `admin.js` is the admin panel, `qr.js` is the [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) library (MIT), `art.js` draws products that have no photo
-- `npm test` checks the server on a throwaway database
+- `npm test` checks the server on a throwaway database. GitHub also runs it on every push (`.github/workflows/test.yml`); a failed run does not stop a release
 - `npm run demo` builds `demo/out`, a practice copy that runs entirely in the browser

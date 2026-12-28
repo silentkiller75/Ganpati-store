@@ -1,12 +1,12 @@
 const $ = (id) => document.getElementById(id);
 const KEY = "ganpati-cart-2";
-let DB = { shop: {}, categories: [], products: [] }, byId = new Map(), user = null, justPlaced = null, afterLogin = "", upi = "", orders = [], cartNews = "", editing = null;
+let DB = { shop: {}, categories: [], products: [] }, byId = new Map(), user = null, justPlaced = null, afterLogin = "", upi = "", orders = [], cartNews = "", editing = null, moreOrders = false, sent = null;
 
 // Every request to our server goes through here. Errors come back as readable messages.
 async function api(method, path, body) {
   let res, data;
   try {
-    res = await fetch("/api" + path, { method, credentials: "same-origin", headers: { "x-store": "1" }, body: body === undefined ? undefined : body instanceof Blob ? body : JSON.stringify(body) });
+    res = await fetch("/api" + path, { method, credentials: "same-origin", headers: { "x-store": "1" }, signal: AbortSignal.timeout?.(body instanceof Blob ? 60000 : 20000), body: body === undefined ? undefined : body instanceof Blob ? body : JSON.stringify(body) });
     data = await res.json();
   } catch { throw new Error("Can't reach the shop. Check your internet and try again."); }
   if (!res.ok) throw Object.assign(new Error(data.error || "Something went wrong."), { status: res.status });
@@ -57,10 +57,15 @@ async function loadShop() {
     dd.innerHTML = key === "phone" ? `<a href="tel:${value.replace(/[^\d+]/g, "")}">${esc(value)}</a>` : esc(value);
   });
   $("visit").hidden = !(DB.shop.address || DB.shop.hours || DB.shop.phone);
-  $("sample").hidden = DB.pricesChecked || DB.shop.closed;
-  $("closed").hidden = !DB.shop.closed;
-  $("closed").textContent = "The shop is closed right now. " + (DB.shop.closed_note || "You can fill your cart and order later.");
 }
+
+const closedText = () => esc("The shop is closed right now. " + (DB.shop.closed_note || "You can fill your cart and order later."));
+// Lines above every page. They are part of the page, so nothing jumps when they appear.
+const notices = (page) => (DB.shop.closed ? `<p class="notice shut" id="closed">${closedText()}</p>` : DB.pricesChecked ? "" : `<p class="notice" id="sample">Prices are being updated. The shop will confirm your total.</p>`)
+  + (editing && page !== "cart" ? `<p class="notice" id="editing">You are changing order ${editing.no}. <a href="#cart">See it and save</a></p>` : "");
+// Grey shapes shown while a page loads.
+const skeleton = (page) => `<div class="skeleton" aria-hidden="true"><i class="s-title"></i>${["orders", "cart", "account"].includes(page) ? `<ul class="orders">${`<li class="order"><i></i><i></i><i></i></li>`.repeat(2)}</ul>`
+  : page && page !== "store" ? `<ul class="cards">${`<li class="card"><i class="s-pic"></i><i></i><i></i></li>`.repeat(8)}</ul>` : `<ul class="cats">${`<li><i class="tile"></i><i></i></li>`.repeat(16)}</ul>`}</div><p class="sr" role="status">Loading</p>`;
 
 const count = () => [...cart.values()].reduce((a, b) => a + b, 0);
 const total = () => [...cart].reduce((sum, [id, q]) => sum + byId.get(id).price * q, 0);
@@ -129,7 +134,7 @@ const cartPage = () => {
   <aside class="bill"><p class="total"><span>Total</span><b>${rupees(total())}</b></p>${deliveryLine({ address: deliver ? null : "" })}${saved() > 0 ? `<p class="ok">You save ${rupees(saved())}</p>` : ""}
     ${checkout()}
     <label for="note">Anything else?</label><textarea id="note" rows="3" maxlength="300" placeholder="A brand, a size, something not listed">${esc(note)}</textarea>
-    ${DB.shop.closed ? `<p class="notice">${esc($("closed").textContent)}</p>` : user ? `<button type="button" class="go" data-act="place">${editing ? "Save changes" : "Place order"}</button><p class="error" id="error" role="alert"></p><p class="hint">${editing ? "Uses today's prices." : `Next, you send it to the shop on WhatsApp.${DB.shop.editMinutes ? ` You can change it for ${DB.shop.editMinutes} ${DB.shop.editMinutes === 1 ? "minute" : "minutes"}.` : ""}`}</p>`
+    ${DB.shop.closed ? `<p class="notice">${closedText()}</p>` : user ? `<button type="button" class="go" data-act="place">${editing ? "Save changes" : "Place order"}</button><p class="error" id="error" role="alert"></p><p class="hint">${editing ? "Uses today's prices." : `Next, you send it to the shop on WhatsApp.${DB.shop.editMinutes ? ` You can change it for ${DB.shop.editMinutes} ${DB.shop.editMinutes === 1 ? "minute" : "minutes"}.` : ""}`}</p>`
       : `<button type="button" class="go" data-act="login">Log in to order</button><p class="hint">Your orders are saved to your account.</p>
          <p class="links"><a id="guest" href="${waLink(cartOrder())}" target="_blank" rel="noopener">Order on WhatsApp without an account</a></p>`}
     ${editing ? keep : `<p class="links"><button type="button" data-act="clear">Empty cart</button></p>`}</aside></div>`;
@@ -154,12 +159,13 @@ async function showPay(o) {
     ${deliveryLine(o)}<p class="hint">After paying, send the payment screenshot to the shop on WhatsApp. Your order shows as paid once the shop has checked it.</p><button type="button" class="go" data-close>Done</button>`;
   d.showModal();
 }
+const timed = (list) => { for (const o of list) o.until = Date.now() + o.editFor * 1000; return list; };
 async function ordersPage() {
   if (!user) return needLogin("orders");
-  ({ orders, upi } = await api("GET", "/orders"));
-  for (const o of orders) o.until = Date.now() + o.editFor * 1000;
+  ({ orders, upi, more: moreOrders } = await api("GET", "/orders"));
+  timed(orders);
   const top = justPlaced ? placedPage(justPlaced) : "";
-  return `${top}<h1>Your orders</h1>${orders.length ? `<ul class="orders">${orders.map(orderCard).join("")}</ul>` : `<div class="empty"><p>No orders yet.</p><a class="go" href="#store">Browse the store</a></div>`}`;
+  return `${top}<h1>Your orders</h1>${orders.length ? `<ul class="orders">${orders.map(orderCard).join("")}</ul>${moreOrders ? `<button type="button" class="btn older" data-act="older">Show older orders</button>` : ""}` : `<div class="empty"><p>No orders yet.</p><a class="go" href="#store">Browse the store</a></div>`}`;
 }
 
 // ---- account ----
@@ -208,9 +214,7 @@ async function render() {
     if (e.status === 401) { user = null; showUser(); html = needLogin("orders"); } else html = `<div class="empty"><p>${esc(e.message)}</p><button type="button" class="go" data-act="retry">Try again</button></div>`;
   }
   if (mine !== turn) return; // the visitor has already moved on
-  $("view").innerHTML = html;
-  $("editing").hidden = !editing || page === "cart";
-  if (editing) $("editing").innerHTML = `You are changing order ${editing.no}. <a href="#cart">See it and save</a>`;
+  $("view").innerHTML = notices(page) + html;
   document.title = `${q ? "Search" : { cart: "Your cart", orders: "Your orders", account: "Account" }[page] || c?.name || "Shop groceries"} | Ganpati Store`;
   document.querySelectorAll("[data-nav]").forEach((a) => a.dataset.nav === nav ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
   badge();
@@ -242,12 +246,17 @@ const sure = (b, words) => {
 const actions = {
   retry: () => location.reload(),
   login: () => { afterLogin = "cart"; goTo("account"); },
-  mode: (b) => { mode = b.dataset.mode; const phone = $("f-phone").value; $("view").innerHTML = loginPage(); $("f-phone").value = phone; $("view").querySelector(`[data-mode=${mode}]`).focus(); },
+  mode: (b) => { mode = b.dataset.mode; const phone = $("f-phone").value; $("view").innerHTML = notices() + loginPage(); $("f-phone").value = phone; $("view").querySelector(`[data-mode=${mode}]`).focus(); },
   clear: (b) => { if (sure(b, "Tap again to empty")) { emptyCart(); render(); $("view").focus(); } },
   async place(b) {
     b.disabled = true;
     try {
-      const { order } = await api(editing ? "PUT" : "POST", "/orders" + (editing ? "/" + editing.no : ""), { items: [...cart].map(([id, qty]) => ({ id, qty })), note: fullNote(), deliver, address, pay: payChoices().includes(pay) ? pay : "cod" });
+      const body = { items: [...cart].map(([id, qty]) => ({ id, qty })), note: fullNote(), deliver, address, pay: payChoices().includes(pay) ? pay : "cod" };
+      // The same cart keeps the same key until it is saved, so trying again can never order twice.
+      const same = JSON.stringify(body);
+      if (sent?.same !== same) sent = { same, key: crypto.randomUUID() };
+      const { order } = await api(editing ? "PUT" : "POST", "/orders" + (editing ? "/" + editing.no : ""), { ...body, key: sent.key });
+      sent = null;
       justPlaced = order;
       if (order.address) user.address = order.address;
       if (editing) stopEdit(); else emptyCart();
@@ -283,11 +292,18 @@ const actions = {
     cartNews = `Order ${o.no} is in your cart, at today's prices.` + (missed.length ? ` Not available now: ${missed.join(", ")}.` : "");
     save(); goTo("cart");
   },
+  async older(b) {
+    b.disabled = true;
+    const r = await api("GET", "/orders?before=" + orders.at(-1).no);
+    orders.push(...timed(r.orders));
+    $("view").querySelector(".orders").insertAdjacentHTML("beforeend", r.orders.map(orderCard).join(""));
+    r.more ? (b.disabled = false) : b.remove();
+  },
   payNow: (b) => showPay(orders.find((x) => x.no === +b.dataset.no)),
   async install() { const p = installer; installer = null; await p.prompt(); render(); },
   async logout() { await api("POST", "/logout", {}); signedOut(); },
 };
-function signedOut() { user = null; editing = null; justPlaced = null; mode = "login"; deliver = true; address = ""; pay = "cod"; upi = ""; orders = []; emptyCart(); showUser(); goTo("store"); }
+function signedOut() { user = null; editing = null; justPlaced = null; sent = null; mode = "login"; deliver = true; address = ""; pay = "cod"; upi = ""; orders = []; emptyCart(); showUser(); goTo("store"); }
 const useAddress = () => { if (!address && user?.address) { address = user.address; save(); } };
 
 $("view").addEventListener("click", async (e) => {
@@ -349,8 +365,17 @@ $("view").addEventListener("submit", async (e) => {
   }
   b.disabled = false;
 });
-$("search").addEventListener("input", render);
-const go = () => { $("search").value = ""; if (location.hash !== "#orders") justPlaced = null; scrollTo(0, 0); return render(); };
+let typed;
+$("search").addEventListener("input", () => { clearTimeout(typed); typed = setTimeout(render, 150); });
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
+const go = async () => {
+  clearTimeout(typed);
+  $("search").value = ""; if (location.hash !== "#orders") justPlaced = null;
+  scrollTo(0, 0);
+  if (location.hash === "#orders" && user) $("view").innerHTML = notices() + skeleton("orders");
+  await render();
+  if (!calm.matches && !document.body.classList.contains("is-admin")) $("view").animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], { duration: 180, easing: "ease-out" });
+};
 addEventListener("hashchange", async () => {
   if (location.hash !== "#account") afterLogin = "";
   await go();
@@ -359,6 +384,7 @@ addEventListener("hashchange", async () => {
 // A link to the page you are already on doesn't fire hashchange, so it clears the search here.
 document.addEventListener("click", (e) => { const a = e.target.closest('a[href^="#"]'); if (a && a.hash === (location.hash || "#store")) { e.preventDefault(); go(); } });
 
+if (location.hash !== "#admin") $("view").innerHTML = skeleton(location.hash.slice(1));
 (async () => {
   if (window.localServer) await window.localServer;
   try {

@@ -1,4 +1,4 @@
-.is-admin .top,.is-admin .dock,.is-admin footer,.is-admin .sample{display:none}
+.is-admin .top,.is-admin .dock,.is-admin footer{display:none}
 .is-admin main{padding-right:var(--edge);padding-top:1.25rem}
 .a-top{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap}
 .a-tabs{display:flex;flex-wrap:wrap;gap:.5rem;margin:.5rem 0 1.25rem}

@@ -27,7 +27,7 @@ const TABLES = [
 ];
 
 // Changes made after the first version went live. Each is added once; data already there is kept.
-const SCHEMA = "4";
+const SCHEMA = "5";
 const UPGRADES = [
   `ALTER TABLE users ADD COLUMN address TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE users ADD COLUMN khata INTEGER NOT NULL DEFAULT 0`, // 1 = may buy on udhaar
@@ -39,6 +39,8 @@ const UPGRADES = [
   `CREATE INDEX IF NOT EXISTS orders_created ON orders (created)`,
   `ALTER TABLE orders ADD COLUMN edited INTEGER NOT NULL DEFAULT 0`, // when the customer last changed it
   `ALTER TABLE users ADD COLUMN verified INTEGER NOT NULL DEFAULT 0`, // 1 = the owner saw a WhatsApp message from this number
+  `ALTER TABLE orders ADD COLUMN key TEXT`, // made by the customer's browser, so sending the same order twice saves it once
+  `CREATE UNIQUE INDEX IF NOT EXISTS orders_key ON orders (user_id, key) WHERE key IS NOT NULL`,
   `CREATE INDEX IF NOT EXISTS orders_open ON orders (no) WHERE status NOT IN ('done', 'cancelled')`,
 ];
 
@@ -204,6 +206,7 @@ const orderOut = (shop) => (o) => ({ ...o, items: JSON.parse(o.items), status: S
 const TAKE = `UPDATE products SET stock = stock - (SELECT json_extract(value,'$.qty') FROM json_each(?1) WHERE json_extract(value,'$.id') = products.id)
   WHERE stock IS NOT NULL AND id IN (SELECT json_extract(value,'$.id') FROM json_each(?1))`;
 // Until the owner has checked a customer's number, they can have only one order waiting. ?2 is the customer.
+const ORDER = "no, items, total, note, status, address, pay, paid, noted, edited, created", PAGE = 20;
 const MAY_ORDER = `(EXISTS (SELECT 1 FROM users WHERE id = ?2 AND verified = 1) OR NOT EXISTS (SELECT 1 FROM orders WHERE user_id = ?2 AND status NOT IN ('done', 'cancelled')))`;
 const putBack = (db, also = "") => db.prepare(`UPDATE products SET stock = stock + (SELECT SUM(json_extract(i.value,'$.qty')) FROM orders o, json_each(o.items) i WHERE o.no = ?1 AND json_extract(i.value,'$.id') = products.id)
   WHERE stock IS NOT NULL AND id IN (SELECT json_extract(i.value,'$.id') FROM orders o, json_each(o.items) i WHERE o.no = ?1 AND o.status = ?2 ${also})`);
@@ -291,22 +294,39 @@ const routes = {
     return reply({ ok: true }, 200, await startSession(env, "user", u.id));
   },
   // ---- orders: every query is tied to the logged-in customer's own id ----
-  "GET /api/orders": async ({ req, env }) => {
-    const u = await needUser(req, env);
-    const r = await env.DB.prepare(`SELECT no, items, total, note, status, address, pay, paid, noted, edited, created FROM orders WHERE user_id = ? ORDER BY no DESC LIMIT 50`).bind(u.id).all();
+  "GET /api/orders": async ({ req, env, url }) => {
+    const u = await needUser(req, env), before = Number(url.searchParams.get("before")) || Number.MAX_SAFE_INTEGER;
+    const r = await env.DB.prepare(`SELECT ${ORDER} FROM orders WHERE user_id = ? AND no < ? ORDER BY no DESC LIMIT ${PAGE + 1}`).bind(u.id, before).all();
     const { shop } = await catalogue(env.DB);
-    return reply({ orders: r.results.map(orderOut(shop)), upi: r.results.length ? shop.upi : "" });
+    return reply({ orders: r.results.slice(0, PAGE).map(orderOut(shop)), more: r.results.length > PAGE, upi: r.results.length ? shop.upi : "" });
   },
   "POST /api/orders": async ({ req, env, body }) => {
     const u = await needUser(req, env);
+    const key = /^[\w-]{16,64}$/.test(body.key) ? body.key : null;
+    // The same order sent again (a double tap, or a lost reply) gets the saved one back.
+    const already = async () => {
+      const o = key && await env.DB.prepare(`SELECT ${ORDER} FROM orders WHERE user_id = ? AND key = ?`).bind(u.id, key).first();
+      if (!o) return null;
+      const { shop } = await catalogue(env.DB);
+      return reply({ order: orderOut(shop)(o), upi: o.pay === "upi" ? shop.upi : "" });
+    };
+    const first = await already();
+    if (first) return first;
     await limit(env.DB, "order:" + u.id, 20, 3600);
     const o = await readOrder(env, u, body), created = now();
     // If two people take the last one together, the stock check fails and nothing is saved.
-    const res = await saveOrder(env, [
+    let res;
+    try { res = await saveOrder(env, [
       env.DB.prepare(`${TAKE} AND ${MAY_ORDER}`).bind(o.json, u.id),
-      env.DB.prepare(`INSERT INTO orders (user_id, name, phone, items, total, note, created, address, pay) SELECT ?2, ?3, ?4, ?1, ?5, ?6, ?7, ?8, ?9 WHERE ${MAY_ORDER} RETURNING no`).bind(o.json, u.id, u.name, u.phone, o.total, o.note, created, o.address, o.pay),
+      env.DB.prepare(`INSERT INTO orders (user_id, name, phone, items, total, note, created, address, pay, key) SELECT ?2, ?3, ?4, ?1, ?5, ?6, ?7, ?8, ?9, ?10 WHERE ${MAY_ORDER} RETURNING no`).bind(o.json, u.id, u.name, u.phone, o.total, o.note, created, o.address, o.pay, key),
       env.DB.prepare(`UPDATE users SET address = ?1 WHERE id = ?2 AND ?1 <> ''`).bind(o.address, u.id),
-    ]);
+    ]); } catch (e) {
+      const twin = await already();
+      if (twin) return twin;
+      throw e;
+    }
+    const twin = !res[1].results.length && await already();
+    if (twin) return twin;
     if (!res[1].results.length) throw new Fail(409, `Your first order is waiting. Send it to the shop on WhatsApp from ${u.phone}. You can order again once the shop has checked your number.`);
     const order = { no: res[1].results[0].no, items: o.items, total: o.total, note: o.note, status: "new", address: o.address, pay: o.pay, paid: 0, noted: 0, edited: 0, created };
     return reply({ order: { ...order, editFor: editFor(order, o.shop) }, upi: o.pay === "upi" ? o.shop.upi : "" });
@@ -444,8 +464,8 @@ const routes = {
   "GET /api/admin/customers": async ({ env, url }) => {
     const q = (url.searchParams.get("q") || "").trim().slice(0, 60);
     const r = await env.DB.prepare(`SELECT id, name, phone, address, khata, khata_link, verified, (SELECT COUNT(*) FROM orders WHERE user_id = users.id) AS orders FROM users
-      WHERE ?1 = '' OR instr(lower(name), lower(?1)) OR instr(phone, ?1) ORDER BY created DESC LIMIT 50`).bind(q).all();
-    return reply({ customers: r.results });
+      WHERE ?1 = '' OR instr(lower(name), lower(?1)) OR instr(phone, ?1) ORDER BY created DESC, id LIMIT 51 OFFSET ?2`).bind(q, Math.max(0, parseInt(url.searchParams.get("skip"), 10) || 0)).all();
+    return reply({ customers: r.results.slice(0, 50), more: r.results.length > 50 });
   },
   "PUT /api/admin/customers/:id": async ({ env, body, id }) => {
     const link = text(body.khata_link, 500, "Link");
@@ -502,10 +522,14 @@ const tidyImages = (db) => db.prepare(`DELETE FROM images WHERE id NOT IN (SELEC
 // Picture ids start with their upload time, so unused ones can be cleared after a day.
 const imageStamp = (t) => t.toString(16).padStart(8, "0");
 
+const pictureType = (b) => {
+  const at = (i, s) => [...s].every((c, k) => b[i + k] === c.charCodeAt(0));
+  return b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff ? "image/jpeg" : at(0, "RIFF") && at(8, "WEBP") ? "image/webp" : "";
+};
 async function upload(req, env) {
   const data = await req.arrayBuffer(), b = new Uint8Array(data);
   if (b.length > 400000) throw new Fail(413, "That picture is too large.");
-  if (!(b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff)) throw new Fail(400, "That file isn't a JPEG picture.");
+  if (!pictureType(b)) throw new Fail(400, "That file isn't a WebP or JPEG picture.");
   const id = imageStamp(now()) + random(8);
   await env.DB.prepare(`INSERT INTO images (id, data) VALUES (?, ?)`).bind(id, data).run();
   return reply({ id });
@@ -513,10 +537,11 @@ async function upload(req, env) {
 async function picture(id, env) {
   const row = /^[0-9a-f]{24}$/.test(id) && await env.DB.prepare(`SELECT data FROM images WHERE id = ?`).bind(id).first();
   if (!row) return new Response("Not found", { status: 404 });
-  return new Response(new Uint8Array(row.data), { headers: { "content-type": "image/jpeg", "cache-control": "public, max-age=31536000, immutable", "x-content-type-options": "nosniff" } });
+  const data = new Uint8Array(row.data);
+  return new Response(data, { headers: { "content-type": pictureType(data) || "image/jpeg", "cache-control": "public, max-age=31536000, immutable", "x-content-type-options": "nosniff" } });
 }
 
-async function handle(req, env) {
+async function handle(req, env, log) {
   const url = new URL(req.url), path = url.pathname, method = req.method;
   if (!path.startsWith("/api/") && !path.startsWith("/img/")) return env.ASSETS.fetch(req);
   ready ??= setup(env.DB).catch((e) => { ready = undefined; throw e; });
@@ -532,12 +557,13 @@ async function handle(req, env) {
   if (path.startsWith("/api/admin/") && path !== "/api/admin/login" && !(await isAdmin(req, env))) throw new Fail(401, "Please log in as admin.");
   if (path === "/api/admin/image" && method === "POST") return upload(req, env);
 
-  let route = routes[`${method} ${path}`], id;
+  log.route = `${method} ${path}`;
+  let route = routes[log.route], id;
   if (!route) {
     const m = path.match(/^(\/api\/(?:admin\/)?[a-z]+)\/([\w-]+)(\/[a-z]+)?$/);
-    if (m) { id = m[2]; route = routes[`${method} ${m[1]}/:id${m[3] || ""}`]; }
+    if (m) { id = m[2]; log.route = `${method} ${m[1]}/:id${m[3] || ""}`; route = routes[log.route]; }
   }
-  if (!route) throw new Fail(404, "Not found.");
+  if (!route) { log.route = "unknown"; throw new Fail(404, "Not found."); }
   let body = {};
   if (method === "POST" || method === "PUT") {
     const raw = await req.text();
@@ -549,14 +575,21 @@ async function handle(req, env) {
   return res;
 }
 
+// One line of JSON per request, for Cloudflare's logs. Only the kind of request is written, never names, numbers or searches.
 export default {
   async fetch(req, env) {
+    const start = Date.now(), log = { route: "other" };
+    let res;
     try {
-      return await handle(req, env);
+      res = await handle(req, env, log);
     } catch (e) {
-      if (e instanceof Fail) return reply({ error: e.message }, e.status);
-      console.error(e);
-      return reply({ error: "Something went wrong. Please try again." }, 500);
+      if (e instanceof Fail) res = reply({ error: e.message }, e.status);
+      else {
+        log.error = String(e?.stack || e).slice(0, 2000);
+        res = reply({ error: "Something went wrong. Please try again." }, 500);
+      }
     }
+    if (log.route !== "other" || log.error) console[log.error ? "error" : "log"](JSON.stringify({ ...log, status: res.status, ms: Date.now() - start }));
+    return res;
   },
 };

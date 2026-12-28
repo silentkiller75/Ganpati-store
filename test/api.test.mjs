@@ -146,6 +146,19 @@ try {
     await admin.go("PUT", "/api/admin/orders/" + order.no, { status: "done" }); await locked();
     assert.equal(await stockOf(id) + now.items[0].qty, 5);
   });
+  await test("the same order sent several times is saved once", async () => {
+    const id = P[10].id, body = { items: [{ id, qty: 2 }], key: crypto.randomUUID() }, base = (await admin.go("GET", "/api/admin/all")).products[10];
+    await admin.go("PUT", "/api/admin/products/" + id, { ...base, stock: 10 });
+    const rs = await Promise.all([1, 2, 3].map(() => b.go("POST", "/api/orders", body)));
+    rs.push(await b.go("POST", "/api/orders", body));
+    assert.deepEqual(rs.map((r) => r.status), [200, 200, 200, 200]);
+    assert.equal(new Set(rs.map((r) => r.order.no)).size, 1);
+    assert.equal(await stockOf(id), 8);
+    const c = new Browser(); // the same key from someone else is a different order
+    await c.go("POST", "/api/signup", { name: "Chitra", phone: "9000000001", pin: "273916" });
+    const other = await c.go("POST", "/api/orders", body);
+    assert.notEqual(other.order.no, rs[0].order.no);
+  });
   await test("unpaid list and amount to collect", async () => {
     const all = (await admin.go("GET", "/api/admin/orders")).orders, r = await admin.go("GET", "/api/admin/orders?show=open"), want = all.filter((o) => o.status === "new");
     assert.deepEqual(r.orders.map((o) => o.no), want.map((o) => o.no));
@@ -153,8 +166,10 @@ try {
     assert.equal(Math.round(r.open.owed), Math.round(want.reduce((s, o) => s + o.total, 0)));
     assert.equal((await admin.go("PUT", "/api/admin/orders/" + no, { status: "packed" })).status, 400);
   });
-  await test("pictures: only JPEG, then served", async () => {
+  await test("pictures: only WebP or JPEG, then served", async () => {
     assert.equal((await admin.go("POST", "/api/admin/image", new TextEncoder().encode("<svg onload=alert(1)>"))).status, 400);
+    const webp = await admin.go("POST", "/api/admin/image", new TextEncoder().encode("RIFF1234WEBPVP8 "));
+    assert.equal((await fetch(`${BASE}/img/${webp.id}`)).headers.get("content-type"), "image/webp");
     const { id } = await admin.go("POST", "/api/admin/image", new Uint8Array([0xff, 0xd8, 0xff, 1, 2, 3]));
     const res = await fetch(`${BASE}/img/${id}`);
     assert.equal(res.headers.get("content-type"), "image/jpeg");
@@ -248,6 +263,17 @@ try {
     assert.equal((await a.go("POST", "/api/login", { phone: "9876543210", pin })).user.name, "Asha");
     assert.equal((await a.go("POST", "/api/pin", { old: pin, pin: "640291" })).status, 200);
     assert.equal((await a.go("GET", "/api/me")).user.name, "Asha");
+  });
+  await test("older orders come in pages, without gaps or repeats", async () => {
+    const seen = [];
+    for (let r = await b.go("GET", "/api/orders"); ; r = await b.go("GET", "/api/orders?before=" + seen.at(-1))) {
+      assert.ok(r.orders.length <= 20);
+      seen.push(...r.orders.map((o) => o.no));
+      if (!r.more) break;
+    }
+    const all = (await admin.go("GET", "/api/admin/orders")).orders.filter((o) => o.phone === "9123456780").map((o) => o.no);
+    assert.deepEqual(seen, all);
+    assert.equal((await admin.go("GET", "/api/admin/customers?skip=1")).customers.length, 2);
   });
   await test("log out works, and nobody can delete an account", async () => {
     const old = { ...a.jar };
