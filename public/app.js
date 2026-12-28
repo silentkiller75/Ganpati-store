@@ -171,13 +171,14 @@ async function ordersPage() {
 // ---- account ----
 let mode = "signup";
 const needLogin = (next) => { afterLogin = next; return loginPage(); };
+const privacy = `<details class="privacy"><summary>What the shop keeps about you</summary><p>Your name, mobile number, delivery address and orders. The shop uses them to deliver your orders and keep its accounts. Other customers can't see them. Your PIN is stored scrambled, so the shop can't read it. To correct something, or to ask about your details, message the shop.</p></details>`;
 const loginPage = () => `<form class="panel" id="login"><h1>${mode === "signup" ? "Create your account" : "Log in"}</h1>
   <div class="tabs"><button type="button" data-act="mode" data-mode="signup" aria-pressed="${mode === "signup"}">I'm new</button><button type="button" data-act="mode" data-mode="login" aria-pressed="${mode === "login"}">I have an account</button></div>
   ${mode === "signup" ? `<label for="f-name">Name</label><input id="f-name" name="name" autocomplete="name" maxlength="60" required>` : ""}
   <label for="f-phone">${mode === "signup" ? "Your WhatsApp number" : "Mobile number"}</label><input id="f-phone" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="10 digits" required>
   <label for="f-pin">6-digit PIN</label><input id="f-pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" title="6 digits" autocomplete="${mode === "signup" ? "new-password" : "current-password"}" required>
   <p class="hint">${mode === "signup" ? "Choose a PIN only you know. The shop checks that your first order comes from this WhatsApp number." : "Forgot your PIN? Message the shop on WhatsApp from this number and ask for a new one."}</p>
-  <p class="error" id="error" role="alert"></p><button class="go">${mode === "signup" ? "Create account" : "Log in"}</button></form>`;
+  <p class="error" id="error" role="alert"></p><button class="go">${mode === "signup" ? "Create account" : "Log in"}</button>${mode === "signup" ? privacy : ""}</form>`;
 // ---- install as an app: the browser offers it, we only show the button ----
 let installer = null;
 const installed = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone;
@@ -196,7 +197,7 @@ const accountPage = () => !user ? loginPage() + installPanel() : `<div class="pa
   <p class="error" role="alert"></p><button class="go">Save</button></form>
   <form class="panel" id="pin"><h2>Change PIN</h2><label for="p-old">Current PIN</label><input id="p-old" name="old" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" title="6 digits" autocomplete="current-password" required>
   <label for="p-new">New PIN</label><input id="p-new" name="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" title="6 digits" autocomplete="new-password" required>
-  <p class="error" role="alert"></p><button class="go">Change PIN</button></form>`;
+  <p class="error" role="alert"></p><button class="go">Change PIN</button></form><div class="panel">${privacy}</div>`;
 const showUser = () => { $("who").textContent = user ? "Account" : "Log in"; };
 
 // ---- showing pages ----
@@ -204,6 +205,9 @@ let turn = 0;
 async function render() {
   const mine = ++turn, page = location.hash.slice(1), q = $("search").value.trim();
   document.body.classList.toggle("is-admin", page === "admin");
+  // The owner can put admin on the home screen as its own app. iPhones allow order alerts only there.
+  const app = document.querySelector("link[rel=manifest]"), file = page === "admin" ? "admin.webmanifest" : "app.webmanifest";
+  if (app && app.getAttribute("href") !== file) app.href = file;
   if (page === "admin") return openAdmin();
   const c = DB.categories.find((x) => x.id === page);
   const nav = q ? "store" : ["cart", "orders", "account"].includes(page) ? page : "store";

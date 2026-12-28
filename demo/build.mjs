@@ -2,7 +2,7 @@
 import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 rmSync("demo/out", { recursive: true, force: true });
 cpSync("public", "demo/out", { recursive: true });
-for (const f of ["_headers", "app.webmanifest", "icons"]) rmSync("demo/out/" + f, { recursive: true });
+for (const f of ["_headers", "app.webmanifest", "admin.webmanifest", "sw.js", "icons"]) rmSync("demo/out/" + f, { recursive: true });
 for (const f of ["worker.js", "seed.js"]) cpSync("src/" + f, "demo/out/" + f);
 cpSync("demo/demo.js", "demo/out/demo.js");
 cpSync("node_modules/sql.js/dist/sql-asm.js", "demo/out/sql.js");

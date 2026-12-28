@@ -1,0 +1,125 @@
+// Runs the server code directly, with a pretend clock and pretend alert services, to check
+// what a real browser and Google or Apple would check: the signature, and who gets an alert.
+import assert from "node:assert/strict";
+import initSqlJs from "sql.js";
+import worker from "../src/worker.js";
+
+const SQL = await initSqlJs(), db = new SQL.Database();
+const exec = (sql, args) => {
+  const st = db.prepare(sql), results = [];
+  try { st.bind(args); while (st.step()) results.push(st.getAsObject()); } finally { st.free(); }
+  return { results, meta: { changes: db.getRowsModified() } };
+};
+const prepare = (sql, args = []) => ({ bind: (...a) => prepare(sql, a), sync: () => exec(sql, args), all: async () => exec(sql, args), run: async () => exec(sql, args), first: async () => exec(sql, args).results[0] || null });
+const env = { ADMIN_PASSWORD: "correct-horse-battery", APP_SECRET: "x".repeat(40), DB: { prepare, async batch(list) {
+  db.exec("BEGIN");
+  try { const r = list.map((s) => s.sync()); db.exec("COMMIT"); return r; } catch (e) { db.exec("ROLLBACK"); throw e; }
+} } };
+console.log = ((log) => (s) => { if (!String(s).startsWith("{")) log(s); })(console.log); // hides the server's own log lines
+
+const SITE = "https://shop.example";
+let sent = [], answer = () => 201;
+globalThis.fetch = async (url, o) => { sent.push({ url, ...o }); const status = answer(url); if (!status) throw new Error("offline"); return new Response(null, { status }); };
+const jars = {};
+const go = async (who, method, path, body) => {
+  const jar = (jars[who] ||= {}), jobs = [];
+  const res = await worker.fetch(new Request(SITE + path, { method, headers: { "x-store": "1", cookie: Object.entries(jar).map((e) => e.join("=")).join("; ") }, body: body && JSON.stringify(body) }), env, { waitUntil: (p) => jobs.push(p) });
+  for (const c of res.headers.getSetCookie()) { const [k, v] = c.split(";")[0].split("="); jar[k] = v; }
+  const out = { status: res.status, ...(await res.json()) };
+  await Promise.all(jobs);
+  return out;
+};
+const test = async (name, fn) => { await fn(); console.log("ok   " + name); };
+const un = (s) => Buffer.from(s, "base64url");
+const order = (extra) => go("asha", "POST", "/api/orders", { items: [{ id: "eggs", qty: 1 }], deliver: false, pay: "cod", ...extra });
+
+await go("owner", "POST", "/api/admin/login", { password: env.ADMIN_PASSWORD });
+await go("asha", "POST", "/api/signup", { name: "Asha", phone: "9876543210", pin: "493817" });
+db.run("UPDATE users SET verified = 1");
+const google = "https://fcm.googleapis.com/fcm/send/abc", apple = "https://web.push.apple.com/xyz";
+
+await test("only real alert services over https are accepted", async () => {
+  for (const endpoint of ["http://fcm.googleapis.com/x", "https://evil.example/x", "https://notgoogleapis.com/x", "https://fcm.googleapis.com.evil.example/x", "https://localhost/x", "nonsense"])
+    assert.equal((await go("owner", "PUT", "/api/admin/push", { endpoint, on: true })).status, 400, endpoint);
+  assert.equal(sent.length, 0);
+});
+await test("turning alerts on sends a first alert with a valid signature and no details", async () => {
+  const { key } = await go("owner", "GET", "/api/admin/push");
+  assert.equal((await go("owner", "PUT", "/api/admin/push", { endpoint: google, on: true })).status, 200);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].body, undefined);
+  const [, t, k] = sent[0].headers.authorization.match(/^vapid t=([\w.-]+), k=([\w-]+)$/), [h, c, sig] = t.split(".");
+  assert.equal(k, key);
+  assert.equal(un(k).length, 65);
+  assert.deepEqual(JSON.parse(un(h)), { typ: "JWT", alg: "ES256" });
+  const claims = JSON.parse(un(c)), left = claims.exp - Date.now() / 1000;
+  assert.equal(claims.aud, "https://fcm.googleapis.com");
+  assert.equal(claims.sub, SITE);
+  assert.ok(left > 0 && left <= 86400);
+  const pub = await crypto.subtle.importKey("raw", un(k), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+  assert.ok(await crypto.subtle.verify({ name: "ECDSA", hash: "SHA-256" }, pub, un(sig), Buffer.from(`${h}.${c}`)));
+  assert.equal((await go("owner", "GET", "/api/admin/push")).key, key); // the key stays the same
+});
+await test("a new order and a changed order alert every device; confirming a device is silent", async () => {
+  sent = [];
+  await go("owner", "PUT", "/api/admin/push", { endpoint: apple, on: true, quiet: true });
+  assert.equal(sent.length, 0);
+  const { order: o } = await order();
+  assert.deepEqual(sent.map((s) => s.url).sort(), [google, apple]);
+  assert.deepEqual((await go("owner", "GET", "/api/admin/latest")).last, { no: o.no, total: o.total, changed: false });
+  assert.equal((await go("asha", "PUT", "/api/orders/" + o.no, { items: [{ id: "eggs", qty: 2 }], deliver: false, pay: "cod" })).status, 200);
+  assert.equal(sent.length, 4);
+  assert.deepEqual((await go("owner", "GET", "/api/admin/latest")).last, { no: o.no, total: o.total * 2, changed: true });
+  assert.equal((await order({ items: [{ id: "nope", qty: 1 }] })).status, 409);
+  assert.equal(sent.length, 4); // a refused order is no news
+});
+await test("an order is saved even when alerts fail, and dead devices are forgotten", async () => {
+  sent = []; answer = (url) => (url === google ? 410 : 0);
+  assert.equal((await order()).status, 200);
+  assert.equal(sent.length, 2);
+  answer = () => 201; sent = [];
+  await order();
+  assert.deepEqual(sent.map((s) => s.url), [apple]); // offline for a moment is kept, gone is dropped
+});
+await test("a new admin password ends alerts until each device is confirmed again", async () => {
+  sent = [];
+  env.ADMIN_PASSWORD = "another-long-password";
+  await order();
+  assert.equal(sent.length, 0);
+  await go("owner", "POST", "/api/admin/login", { password: env.ADMIN_PASSWORD });
+  await go("owner", "PUT", "/api/admin/push", { endpoint: apple, on: true, quiet: true });
+  await order();
+  assert.equal(sent.length, 1);
+  await go("owner", "PUT", "/api/admin/push", { endpoint: apple, on: false });
+  await order();
+  assert.equal(sent.length, 1);
+});
+await test("order times: open and closed by the Indian clock, also past midnight", async () => {
+  const real = Date.now, base = (Math.floor((real() + 19800e3) / 864e5) + 1) * 864e5 - 19800e3; // the next midnight in India
+  const at = async (time, want) => {
+    const [h, m] = time.split(":");
+    Date.now = () => base + (h * 60 + +m) * 60e3;
+    const { shop } = await go("guest", "GET", "/api/shop");
+    assert.equal(shop.closed, want, time);
+    return shop.closed_note;
+  };
+  const set = (open_from, open_to) => go("owner", "PUT", "/api/admin/shop", { open_from, open_to });
+  try {
+    for (const [f, t] of [["07:00", ""], ["", "22:00"], ["07:00", "07:00"], ["7 am", "22:00"], ["25:00", "22:00"]]) assert.equal((await set(f, t)).status, 400);
+    assert.equal((await set("07:00", "22:30")).status, 200);
+    assert.equal(await at("06:59", true), "Opens at 7 am.");
+    assert.equal((await go("owner", "GET", "/api/admin/orders")).resting, true);
+    const r = await order();
+    assert.equal(r.status, 409); assert.match(r.error, /Opens at 7 am/);
+    await at("07:00", false); await at("22:29", false); await at("22:30", true); await at("00:00", true);
+    assert.deepEqual((await go("owner", "GET", "/api/admin/all")).times, { from: "7 am", to: "10:30 pm" });
+    await go("owner", "PUT", "/api/admin/open", { open: false, note: "Back tomorrow" }); // the button wins over the clock
+    assert.equal(await at("12:00", true), "Back tomorrow");
+    await go("owner", "PUT", "/api/admin/open", { open: true });
+    await set("18:00", "02:00");
+    await at("17:59", true); await at("18:00", false); await at("01:59", false); await at("02:00", true);
+    await set("", "");
+    await at("03:00", false);
+  } finally { Date.now = real; }
+});
+console.log("Alert checks passed.");

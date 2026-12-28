@@ -27,7 +27,7 @@ const TABLES = [
 ];
 
 // Changes made after the first version went live. Each is added once; data already there is kept.
-const SCHEMA = "5";
+const SCHEMA = "6";
 const UPGRADES = [
   `ALTER TABLE users ADD COLUMN address TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE users ADD COLUMN khata INTEGER NOT NULL DEFAULT 0`, // 1 = may buy on udhaar
@@ -41,6 +41,9 @@ const UPGRADES = [
   `ALTER TABLE users ADD COLUMN verified INTEGER NOT NULL DEFAULT 0`, // 1 = the owner saw a WhatsApp message from this number
   `ALTER TABLE orders ADD COLUMN key TEXT`, // made by the customer's browser, so sending the same order twice saves it once
   `CREATE UNIQUE INDEX IF NOT EXISTS orders_key ON orders (user_id, key) WHERE key IS NOT NULL`,
+  `ALTER TABLE users ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0`, // 1 = may log in and see their orders, but not order
+  `ALTER TABLE users ADD COLUMN khata_limit REAL`, // most they may owe on udhaar, NULL = no limit
+  `CREATE TABLE IF NOT EXISTS pushes (endpoint TEXT PRIMARY KEY, tag TEXT NOT NULL, created INTEGER NOT NULL)`, // the owner's devices that get order alerts
   `CREATE INDEX IF NOT EXISTS orders_open ON orders (no) WHERE status NOT IN ('done', 'cancelled')`,
 ];
 
@@ -83,6 +86,10 @@ const pinOf = (v) => {
   return s;
 };
 const weakPin = (pin) => /^(\d)\1+$/.test(pin) || "01234567890".includes(pin) || "09876543210".includes(pin);
+const timeOf = (v) => {
+  if (v && !/^([01]\d|2[0-3]):[0-5]\d$/.test(v)) throw new Fail(400, "That time is not valid.");
+  return v || "";
+};
 const imageRef = (v) => {
   if (!v) return "";
   if (!/^[0-9a-f]{24}$/.test(v)) throw new Fail(400, "That picture is not valid.");
@@ -135,7 +142,7 @@ async function startSession(env, kind, userId, tag = "") {
 async function userOf(req, env) {
   const token = readCookie(req, "user");
   if (!token) return null;
-  return env.DB.prepare(`SELECT u.id, u.name, u.phone, u.address, u.khata, u.khata_link, u.verified FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.expires > ?`)
+  return env.DB.prepare(`SELECT u.id, u.name, u.phone, u.address, u.khata, u.khata_link, u.khata_limit, u.verified, u.blocked FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.expires > ?`)
     .bind(await sha(token), now()).first();
 }
 const userOut = (u) => ({ name: u.name, phone: u.phone, address: u.address || "", verified: !!u.verified, khata: !!u.khata, khataLink: u.khata ? u.khata_link : "" });
@@ -183,12 +190,12 @@ let cached = { at: 0 };
 async function catalogue(db, fresh) {
   if (!fresh && Date.now() - cached.at < 10000) return cached.data;
   const [shop, cats, prods] = await db.batch([
-    db.prepare(`SELECT key, value FROM shop WHERE key IN ('address','hours','phone','whatsapp','delivery','upi','closed','closed_note','edit_on','edit_minutes')`),
+    db.prepare(`SELECT key, value FROM shop WHERE key IN ('address','hours','phone','whatsapp','delivery','upi','closed','closed_note','edit_on','edit_minutes','open_from','open_to')`),
     db.prepare(`SELECT id, name, tint, image FROM categories ORDER BY pos`),
     db.prepare(`SELECT id, cat, name, hi, size, mrp, price, stock, image, art, checked FROM products ORDER BY pos`),
   ]);
   const data = {
-    shop: { address: "", hours: "", phone: "", whatsapp: "", delivery: DELIVERY, upi: "", closed: "", closed_note: "", edit_on: "1", edit_minutes: "10", ...Object.fromEntries(shop.results.map((r) => [r.key, r.value])) },
+    shop: { address: "", hours: "", phone: "", whatsapp: "", delivery: DELIVERY, upi: "", closed: "", closed_note: "", edit_on: "1", edit_minutes: "10", open_from: "", open_to: "", ...Object.fromEntries(shop.results.map((r) => [r.key, r.value])) },
     categories: cats.results,
     products: prods.results.map((p) => ({ ...p, art: p.art ? JSON.parse(p.art) : null })),
   };
@@ -197,7 +204,15 @@ async function catalogue(db, fresh) {
 }
 // Shoppers see "a few left", not the exact count.
 // The UPI ID is given only to customers who have placed an order.
-const forShoppers = (d) => ({ ...d, shop: { ...d.shop, upi: !!d.shop.upi, closed: !!d.shop.closed, editMinutes: d.shop.edit_on ? +d.shop.edit_minutes : 0 }, products: d.products.map(({ checked, stock, ...p }) => ({ ...p, stock: stock === null || stock > 5 ? "in" : stock > 0 ? "low" : "out", max: stock === null ? 50 : Math.min(stock, 50) })),
+// Closed by the owner's button, or by the clock when order times are set. Both times are Indian time, "HH:MM".
+const clockWords = (t) => `${+t.slice(0, 2) % 12 || 12}${t.endsWith(":00") ? "" : t.slice(2)} ${t < "12" ? "am" : "pm"}`;
+const resting = ({ open_from: from, open_to: to }) => {
+  if (!from || !to) return false;
+  const t = new Date((now() + IST) * 1000).toISOString().slice(11, 16);
+  return from < to ? t < from || t >= to : t < from && t >= to;
+};
+const closedNow = (shop) => (shop.closed ? { closed: true, closed_note: shop.closed_note } : resting(shop) ? { closed: true, closed_note: `Opens at ${clockWords(shop.open_from)}.` } : { closed: false, closed_note: "" });
+const forShoppers = (d) => ({ ...d, shop: { ...d.shop, ...closedNow(d.shop), upi: !!d.shop.upi, editMinutes: d.shop.edit_on ? +d.shop.edit_minutes : 0 }, products: d.products.map(({ checked, stock, ...p }) => ({ ...p, stock: stock === null || stock > 5 ? "in" : stock > 0 ? "low" : "out", max: stock === null ? 50 : Math.min(stock, 50) })),
   pricesChecked: d.products.every((p) => p.checked) });
 
 // Seconds left in which the customer may still change this order. Confirmed money ends it at once.
@@ -205,9 +220,15 @@ const editFor = (o, shop) => (shop.edit_on && o.status === "new" && !o.paid && !
 const orderOut = (shop) => (o) => ({ ...o, items: JSON.parse(o.items), status: STATUSES.includes(o.status) ? o.status : "new", editFor: editFor(o, shop) });
 const TAKE = `UPDATE products SET stock = stock - (SELECT json_extract(value,'$.qty') FROM json_each(?1) WHERE json_extract(value,'$.id') = products.id)
   WHERE stock IS NOT NULL AND id IN (SELECT json_extract(value,'$.id') FROM json_each(?1))`;
-// Until the owner has checked a customer's number, they can have only one order waiting. ?2 is the customer.
 const ORDER = "no, items, total, note, status, address, pay, paid, noted, edited, created", PAGE = 20;
-const MAY_ORDER = `(EXISTS (SELECT 1 FROM users WHERE id = ?2 AND verified = 1) OR NOT EXISTS (SELECT 1 FROM orders WHERE user_id = ?2 AND status NOT IN ('done', 'cancelled')))`;
+const OPEN = `status NOT IN ('done', 'cancelled')`;
+// What a customer still owes on udhaar through this site.
+const OWES = `(SELECT COALESCE(SUM(total), 0) FROM orders WHERE user_id = ?2 AND pay = 'khata' AND ${OPEN})`;
+// ?2 is the customer. Blocked customers can't order. Until the owner has checked a customer's number, they can
+// have only one order waiting. Udhaar stops at the customer's limit.
+const mayOrder = (total, pay) => `EXISTS (SELECT 1 FROM users m WHERE m.id = ?2 AND m.blocked = 0
+  AND (m.verified = 1 OR NOT EXISTS (SELECT 1 FROM orders WHERE user_id = ?2 AND ${OPEN}))
+  AND (${pay} <> 'khata' OR (m.khata = 1 AND (m.khata_limit IS NULL OR ${total} + ${OWES} <= m.khata_limit))))`;
 const putBack = (db, also = "") => db.prepare(`UPDATE products SET stock = stock + (SELECT SUM(json_extract(i.value,'$.qty')) FROM orders o, json_each(o.items) i WHERE o.no = ?1 AND json_extract(i.value,'$.id') = products.id)
   WHERE stock IS NOT NULL AND id IN (SELECT json_extract(i.value,'$.id') FROM orders o, json_each(o.items) i WHERE o.no = ?1 AND o.status = ?2 ${also})`);
 async function saveOrder(env, statements) {
@@ -217,7 +238,8 @@ async function saveOrder(env, statements) {
   } finally { cached.at = 0; }
 }
 // Checks what the customer sent. held: what this order already has, when it is being changed.
-async function readOrder(env, u, body, held = new Map()) {
+async function readOrder(env, u, body, held = new Map(), no = 0) {
+  if (u.blocked) throw new Fail(403, "Online ordering is switched off for your account. Please message the shop.");
   const note = text(body.note, 500, "Note"), want = new Map();
   for (const i of Array.isArray(body.items) ? body.items.slice(0, 100) : []) {
     if (!Number.isInteger(i?.qty) || i.qty < 1 || i.qty > 50) throw new Fail(400, "Check the quantities in your cart.");
@@ -225,7 +247,8 @@ async function readOrder(env, u, body, held = new Map()) {
   }
   // Prices come from the database, never from the browser.
   const { products, shop } = await catalogue(env.DB, true);
-  if (shop.closed) throw new Fail(409, "The shop is closed right now. " + (shop.closed_note || "Please order later."));
+  const shut = closedNow(shop);
+  if (shut.closed) throw new Fail(409, "The shop is closed right now. " + (shut.closed_note || "Please order later."));
   const address = body.deliver === false ? "" : addressOf(body.address, true), pay = body.pay;
   if (!["cod", "upi", "khata"].includes(pay)) throw new Fail(400, "Choose how you will pay.");
   if (pay === "upi" && !shop.upi) throw new Fail(400, "Paying in advance isn't available right now.");
@@ -235,7 +258,12 @@ async function readOrder(env, u, body, held = new Map()) {
   if (!items.length && !note) throw new Fail(400, "Your cart is empty.");
   const left = (p) => p.stock + (held.get(p.id) || 0), short = products.filter((p) => p.stock !== null && want.get(p.id) > left(p));
   if (short.length) throw new Fail(409, `Not enough left: ${short.map((p) => `${p.name} (${left(p)})`).join(", ")}.`);
-  return { items, json: JSON.stringify(items), total: Math.round(items.reduce((s, i) => s + i.price * i.qty, 0) * 100) / 100, note, address, pay, shop };
+  const total = Math.round(items.reduce((s, i) => s + i.price * i.qty, 0) * 100) / 100;
+  if (pay === "khata" && u.khata_limit !== null) {
+    const { n } = await env.DB.prepare(`SELECT COALESCE(SUM(total), 0) AS n FROM orders WHERE user_id = ? AND pay = 'khata' AND ${OPEN} AND no <> ?`).bind(u.id, no).first();
+    if (n + total > u.khata_limit) throw new Fail(409, `This is more than your udhaar limit. You have ₹${Math.max(0, Math.floor(u.khata_limit - n))} left. Remove something, or pay another way.`);
+  }
+  return { items, json: JSON.stringify(items), total, note, address, pay, shop };
 }
 
 const routes = {
@@ -300,7 +328,7 @@ const routes = {
     const { shop } = await catalogue(env.DB);
     return reply({ orders: r.results.slice(0, PAGE).map(orderOut(shop)), more: r.results.length > PAGE, upi: r.results.length ? shop.upi : "" });
   },
-  "POST /api/orders": async ({ req, env, body }) => {
+  "POST /api/orders": async ({ req, env, body, url, ctx }) => {
     const u = await needUser(req, env);
     const key = /^[\w-]{16,64}$/.test(body.key) ? body.key : null;
     // The same order sent again (a double tap, or a lost reply) gets the saved one back.
@@ -317,8 +345,8 @@ const routes = {
     // If two people take the last one together, the stock check fails and nothing is saved.
     let res;
     try { res = await saveOrder(env, [
-      env.DB.prepare(`${TAKE} AND ${MAY_ORDER}`).bind(o.json, u.id),
-      env.DB.prepare(`INSERT INTO orders (user_id, name, phone, items, total, note, created, address, pay, key) SELECT ?2, ?3, ?4, ?1, ?5, ?6, ?7, ?8, ?9, ?10 WHERE ${MAY_ORDER} RETURNING no`).bind(o.json, u.id, u.name, u.phone, o.total, o.note, created, o.address, o.pay, key),
+      env.DB.prepare(`${TAKE} AND ${mayOrder("?3", "?4")}`).bind(o.json, u.id, o.total, o.pay),
+      env.DB.prepare(`INSERT INTO orders (user_id, name, phone, items, total, note, created, address, pay, key) SELECT ?2, ?3, ?4, ?1, ?5, ?6, ?7, ?8, ?9, ?10 WHERE ${mayOrder("?5", "?9")} RETURNING no`).bind(o.json, u.id, u.name, u.phone, o.total, o.note, created, o.address, o.pay, key),
       env.DB.prepare(`UPDATE users SET address = ?1 WHERE id = ?2 AND ?1 <> ''`).bind(o.address, u.id),
     ]); } catch (e) {
       const twin = await already();
@@ -327,17 +355,18 @@ const routes = {
     }
     const twin = !res[1].results.length && await already();
     if (twin) return twin;
-    if (!res[1].results.length) throw new Fail(409, `Your first order is waiting. Send it to the shop on WhatsApp from ${u.phone}. You can order again once the shop has checked your number.`);
+    if (!res[1].results.length) throw new Fail(409, u.verified ? "Your order could not be placed. Reload the page and try again." : `Your first order is waiting. Send it to the shop on WhatsApp from ${u.phone}. You can order again once the shop has checked your number.`);
     const order = { no: res[1].results[0].no, items: o.items, total: o.total, note: o.note, status: "new", address: o.address, pay: o.pay, paid: 0, noted: 0, edited: 0, created };
+    ctx?.waitUntil(alertOwner(env, url.origin));
     return reply({ order: { ...order, editFor: editFor(order, o.shop) }, upi: o.pay === "upi" ? o.shop.upi : "" });
   },
   // A customer may change an order for a short time after placing it, at today's prices.
-  "PUT /api/orders/:id": async ({ req, env, body, id }) => {
+  "PUT /api/orders/:id": async ({ req, env, body, id, url, ctx }) => {
     const u = await needUser(req, env), no = Number(id);
     const old = await env.DB.prepare(`SELECT items, status, paid, noted, created FROM orders WHERE no = ? AND user_id = ?`).bind(no, u.id).first();
     if (!old) throw new Fail(404, "Order not found.");
     await limit(env.DB, "edit:" + u.id, 30, 3600);
-    const was = JSON.parse(old.items), o = await readOrder(env, u, body, new Map(was.map((i) => [i.id, i.qty])));
+    const was = JSON.parse(old.items), o = await readOrder(env, u, body, new Map(was.map((i) => [i.id, i.qty])), no);
     if (!editFor(old, o.shop)) throw new Fail(409, "This order can't be changed any more. Please message the shop.");
     if (was.length && !o.items.length) throw new Fail(400, "Keep at least one item. To cancel the order, message the shop.");
     const edited = now(), still = `o.status = 'new' AND o.paid = 0 AND o.noted = 0`;
@@ -349,6 +378,7 @@ const routes = {
     ]);
     if (!res[2].meta.changes) throw new Fail(409, "This order can't be changed any more. Please message the shop.");
     const order = { no, items: o.items, total: o.total, note: o.note, status: "new", address: o.address, pay: o.pay, paid: 0, noted: 0, edited, created: old.created };
+    ctx?.waitUntil(alertOwner(env, url.origin));
     return reply({ order: { ...order, editFor: editFor(order, o.shop) }, upi: o.pay === "upi" ? o.shop.upi : "" });
   },
 
@@ -364,7 +394,44 @@ const routes = {
     await env.DB.prepare(`DELETE FROM sessions WHERE id = ?`).bind(await sha(readCookie(req, "admin"))).run();
     return reply({ ok: true }, 200, { "set-cookie": cookie("admin", "", 0) });
   },
-  "GET /api/admin/all": async ({ env }) => reply(await catalogue(env.DB, true)),
+  "GET /api/admin/all": async ({ env }) => {
+    const d = await catalogue(env.DB, true), b = await env.DB.prepare(`SELECT value FROM shop WHERE key = 'backup_at'`).first();
+    const { open_from: from, open_to: to } = d.shop;
+    return reply({ ...d, backupAt: Number(b?.value) || 0, resting: resting(d.shop), times: from && to ? { from: clockWords(from), to: clockWords(to) } : null });
+  },
+  // ---- backup: the admin page collects these pages into one file ----
+  "GET /api/admin/backup": async ({ env, url }) => {
+    const table = url.searchParams.get("table");
+    if (!table) {
+      const names = JSON.stringify([...BACKUP, "images", "sessions", "attempts", "pushes"]);
+      const [make, images] = await env.DB.batch([
+        env.DB.prepare(`SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL AND tbl_name IN (SELECT value FROM json_each(?)) ORDER BY type DESC, name`).bind(names),
+        env.DB.prepare(`SELECT id FROM images ORDER BY id`)]);
+      return reply({ tables: BACKUP, make: make.results, images: images.results.map((i) => i.id) });
+    }
+    if (!BACKUP.includes(table)) throw new Fail(400, "Unknown table.");
+    // The key that signs order alerts stays out of the file; a new one is made when alerts are turned on again.
+    const r = await env.DB.prepare(`SELECT rowid AS _row, * FROM ${table} WHERE rowid > ? ${table === "shop" ? "AND key <> 'push_key'" : ""} ORDER BY rowid LIMIT 200`).bind(Number(url.searchParams.get("after")) || 0).all();
+    return reply({ rows: r.results });
+  },
+  "PUT /api/admin/backup": async ({ env }) => {
+    await env.DB.prepare(`INSERT INTO shop (key, value) VALUES ('backup_at', ?1) ON CONFLICT (key) DO UPDATE SET value = ?1`).bind(String(now())).run();
+    return reply({ ok: true });
+  },
+  // ---- order alerts ----
+  "GET /api/admin/push": async ({ env }) => reply({ key: (await pushKey(env.DB)).pub }),
+  "PUT /api/admin/push": async ({ env, body, url }) => {
+    const endpoint = text(body.endpoint, 1000, "Device", true), drop = env.DB.prepare(`DELETE FROM pushes WHERE endpoint = ?`).bind(endpoint);
+    if (!body.on) { await drop.run(); return reply({ ok: true }); }
+    if (!URL.canParse(endpoint) || new URL(endpoint).protocol !== "https:" || !PUSH_HOSTS.test(new URL(endpoint).hostname)) throw new Fail(400, "This browser's alert service isn't supported. Try Chrome, Edge, Firefox or Safari.");
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO pushes (endpoint, tag, created) VALUES (?1, ?2, ?3) ON CONFLICT (endpoint) DO UPDATE SET tag = ?2, created = ?3`).bind(endpoint, await adminTag(env), now()),
+      env.DB.prepare(`DELETE FROM pushes WHERE endpoint NOT IN (SELECT endpoint FROM pushes ORDER BY created DESC LIMIT 10)`),
+    ]);
+    // quiet: the page is only confirming a device that is already on. Otherwise a first alert proves it works.
+    if (!body.quiet && !(await alertOwner(env, url.origin, endpoint))) { await drop.run(); throw new Fail(502, "The alert didn't go through. Please try again."); }
+    return reply({ ok: true });
+  },
   "POST /api/admin/products": async ({ env, body }) => {
     const p = productOf(body), id = random(6);
     await needCategory(env.DB, p.cat);
@@ -424,7 +491,9 @@ const routes = {
     if (whatsapp && !/^\d{11,15}$/.test(whatsapp)) throw new Fail(400, "Enter the full WhatsApp number.");
     const upi = text(body.upi, 100, "UPI ID");
     if (upi && !/^[\w.-]{2,}@[a-z][a-z0-9]+$/i.test(upi)) throw new Fail(400, "That UPI ID doesn't look right. It should be like name@bank.");
-    const v = { upi, address: text(body.address, 300, "Address"), hours: text(body.hours, 120, "Hours"), phone: text(body.phone, 30, "Phone"), whatsapp, delivery: text(body.delivery, 200, "Delivery line") };
+    const v = { upi, address: text(body.address, 300, "Address"), hours: text(body.hours, 120, "Hours"), phone: text(body.phone, 30, "Phone"), whatsapp, delivery: text(body.delivery, 200, "Delivery line"), open_from: timeOf(body.open_from), open_to: timeOf(body.open_to) };
+    if (!v.open_from !== !v.open_to) throw new Fail(400, "Fill both order times, or leave both empty.");
+    if (v.open_from && v.open_from === v.open_to) throw new Fail(400, "The two order times can't be the same.");
     await env.DB.batch(Object.entries(v).map(([k, x]) => env.DB.prepare(`INSERT INTO shop (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = ?2`).bind(k, x)));
     return reply({ ok: true });
   },
@@ -442,8 +511,9 @@ const routes = {
   },
   // Asked every few seconds by the admin page, so it reads only the newest orders.
   "GET /api/admin/latest": async ({ env }) => {
-    const r = await env.DB.prepare(`SELECT no, edited FROM orders ORDER BY no DESC LIMIT 20`).all();
-    return reply({ no: r.results[0]?.no || 0, edited: r.results.filter((o) => o.edited).map((o) => [o.no, o.edited]) });
+    const r = await env.DB.prepare(`SELECT no, total, created, edited FROM orders ORDER BY no DESC LIMIT 20`).all(), at = (o) => Math.max(o.created, o.edited);
+    const last = r.results.reduce((a, o) => (!a || at(o) > at(a) ? o : a), null); // the newest news, for the alert
+    return reply({ no: r.results[0]?.no || 0, last: last && { no: last.no, total: last.total, changed: !!last.edited }, edited: r.results.filter((o) => o.edited).map((o) => [o.no, o.edited]) });
   },
   "GET /api/admin/report": async ({ env, url }) => {
     const day = Math.floor((now() + IST) / DAY), date = new Date((now() + IST) * 1000), y = date.getUTCFullYear(), m = date.getUTCMonth();
@@ -463,24 +533,32 @@ const routes = {
   },
   "GET /api/admin/customers": async ({ env, url }) => {
     const q = (url.searchParams.get("q") || "").trim().slice(0, 60);
-    const r = await env.DB.prepare(`SELECT id, name, phone, address, khata, khata_link, verified, (SELECT COUNT(*) FROM orders WHERE user_id = users.id) AS orders FROM users
+    const r = await env.DB.prepare(`SELECT id, name, phone, address, khata, khata_link, khata_limit, verified, blocked, (SELECT COUNT(*) FROM orders WHERE user_id = users.id) AS orders,
+      (SELECT COALESCE(SUM(total), 0) FROM orders WHERE user_id = users.id AND pay = 'khata' AND ${OPEN}) AS owes FROM users
       WHERE ?1 = '' OR instr(lower(name), lower(?1)) OR instr(phone, ?1) ORDER BY created DESC, id LIMIT 51 OFFSET ?2`).bind(q, Math.max(0, parseInt(url.searchParams.get("skip"), 10) || 0)).all();
     return reply({ customers: r.results.slice(0, 50), more: r.results.length > 50 });
   },
   "PUT /api/admin/customers/:id": async ({ env, body, id }) => {
     const link = text(body.khata_link, 500, "Link");
     if (link && !(URL.canParse(link) && new URL(link).protocol === "https:")) throw new Fail(400, "Paste the full link, starting with https://");
-    const r = await env.DB.prepare(`UPDATE users SET khata = ?, khata_link = ?, verified = COALESCE(?, verified) WHERE id = ?`).bind(body.khata ? 1 : 0, link, "verified" in body ? (body.verified ? 1 : 0) : null, id).run();
+    const max = body.khata_limit === undefined || body.khata_limit === null || body.khata_limit === "" ? null : Number(body.khata_limit);
+    if (max !== null && !(max >= 0 && max < 1e7)) throw new Fail(400, "Type the udhaar limit in rupees, or leave it empty.");
+    const flag = (k) => (k in body ? (body[k] ? 1 : 0) : null);
+    const r = await env.DB.prepare(`UPDATE users SET khata = ?1, khata_link = ?2, verified = COALESCE(?3, verified), blocked = COALESCE(?4, blocked), khata_limit = CASE WHEN ?5 THEN ?6 ELSE khata_limit END WHERE id = ?7`)
+      .bind(body.khata ? 1 : 0, link, flag("verified"), flag("blocked"), "khata_limit" in body ? 1 : 0, max, id).run();
     if (!r.meta.changes) throw new Fail(404, "That customer no longer has an account.");
     return reply({ ok: true });
   },
   "GET /api/admin/orders": async ({ env, url }) => {
     const before = Number(url.searchParams.get("before")) || Number.MAX_SAFE_INTEGER;
-    const open = `status NOT IN ('done', 'cancelled')`, { shop } = await catalogue(env.DB);
-    const [r, sum] = await env.DB.batch([env.DB.prepare(`SELECT o.no, o.name, o.phone, o.items, o.total, o.note, o.status, o.address, o.pay, o.paid, o.noted, o.edited, o.created, COALESCE(u.khata_link, '') AS khata_link, COALESCE(u.verified, 0) AS verified
-      FROM orders o LEFT JOIN users u ON u.id = o.user_id WHERE o.no < ? ${url.searchParams.get("show") === "open" ? `AND o.${open}` : ""} ORDER BY o.no DESC LIMIT 50`).bind(before),
-      env.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN paid = 0 THEN total END), 0) AS owed FROM orders WHERE ${open}`)]);
-    return reply({ orders: r.results.map(orderOut(shop)), open: sum.results[0] });
+    const { shop } = await catalogue(env.DB), q = (url.searchParams.get("q") || "").trim().slice(0, 60), from = Number(url.searchParams.get("from")) || 0, to = Number(url.searchParams.get("to")) || 1e6;
+    // A short number is an order number, a longer one is part of a phone number, and anything else is a name.
+    const match = !q ? "?2 = ''" : /^\d{1,6}$/.test(q) ? "o.no = CAST(?2 AS INTEGER)" : /^[\d\s+-]+$/.test(q) ? "instr(o.phone, ?2)" : "instr(lower(o.name), lower(?2))";
+    const [r, sum] = await env.DB.batch([env.DB.prepare(`SELECT o.no, o.name, o.phone, o.items, o.total, o.note, o.status, o.address, o.pay, o.paid, o.noted, o.edited, o.created, COALESCE(u.khata_link, '') AS khata_link, COALESCE(u.verified, 0) AS verified, COALESCE(u.blocked, 0) AS blocked
+      FROM orders o LEFT JOIN users u ON u.id = o.user_id WHERE o.no < ?1 AND ${match} AND o.created >= ?3 AND o.created < ?4 ${url.searchParams.get("show") === "open" ? `AND o.${OPEN}` : ""} ORDER BY o.no DESC LIMIT 50`)
+        .bind(before, /^[\d\s+-]+$/.test(q) ? q.replace(/\D/g, "").replace(/^(0|91)(?=\d{10}$)/, "") : q, from * DAY - IST, to * DAY - IST),
+      env.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN paid = 0 THEN total END), 0) AS owed FROM orders WHERE ${OPEN}`)]);
+    return reply({ orders: r.results.map(orderOut(shop)), open: sum.results[0], resting: resting(shop) });
   },
   "PUT /api/admin/orders/:id": async ({ env, body, id }) => {
     const no = Number(id);
@@ -514,6 +592,43 @@ const routes = {
     return reply({ name: u.name, pin });
   },
 };
+const BACKUP = ["shop", "categories", "products", "users", "orders"];
+
+// ---- order alerts on the owner's devices (Web Push) ----
+// An alert carries no details. The owner's browser then asks this server what is new, using its own admin login.
+const PUSH_HOSTS = /(^|\.)(googleapis\.com|google\.com|push\.apple\.com|push\.services\.mozilla\.com|notify\.windows\.com)$/;
+const b64 = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const unb64 = (s) => [...atob(s.replace(/-/g, "+").replace(/_/g, "/"))].map((c) => c.charCodeAt(0));
+async function pushKey(db) {
+  const get = () => db.prepare(`SELECT value FROM shop WHERE key = 'push_key'`).first();
+  let row = await get();
+  if (!row) {
+    const { privateKey } = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+    await db.prepare(`INSERT OR IGNORE INTO shop (key, value) VALUES ('push_key', ?)`).bind(JSON.stringify(await crypto.subtle.exportKey("jwk", privateKey))).run();
+    row = await get();
+  }
+  const jwk = JSON.parse(row.value);
+  return { jwk, pub: b64([4, ...unb64(jwk.x), ...unb64(jwk.y)]) };
+}
+// Sends to every device, or only to one. Returns how many were accepted. It never throws, so an order can't fail because of it.
+async function alertOwner(env, origin, only = "") {
+  try {
+    const { results } = await env.DB.prepare(`SELECT endpoint FROM pushes WHERE tag = ?1 AND (?2 = '' OR endpoint = ?2)`).bind(await adminTag(env), only).all();
+    if (!results.length) return 0;
+    const { jwk, pub } = await pushKey(env.DB), key = await crypto.subtle.importKey("jwk", jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+    const sent = await Promise.all(results.map(async ({ endpoint }) => {
+      const words = [{ typ: "JWT", alg: "ES256" }, { aud: new URL(endpoint).origin, exp: now() + 43200, sub: origin }].map((x) => b64(enc.encode(JSON.stringify(x)))).join(".");
+      const sign = b64(await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, enc.encode(words)));
+      const res = await fetch(endpoint, { method: "POST", headers: { authorization: `vapid t=${words}.${sign}, k=${pub}`, ttl: "14400", urgency: "high" }, signal: AbortSignal.timeout(10000) }).catch(() => null);
+      // The device turned alerts off, or its browser was removed.
+      if (res && [403, 404, 410].includes(res.status)) await env.DB.prepare(`DELETE FROM pushes WHERE endpoint = ?`).bind(endpoint).run();
+      if (!res?.ok) console.log(JSON.stringify({ alert: "failed", status: res?.status || 0 }));
+      return res?.ok ? 1 : 0;
+    }));
+    return sent.reduce((a, b) => a + b, 0);
+  } catch (e) { console.error(JSON.stringify({ alert: "error", error: String(e).slice(0, 300) })); return 0; }
+}
+
 async function needCategory(db, id) {
   if (!(await db.prepare(`SELECT 1 FROM categories WHERE id = ?`).bind(id).first())) throw new Fail(400, "Choose a category.");
 }
@@ -541,7 +656,7 @@ async function picture(id, env) {
   return new Response(data, { headers: { "content-type": pictureType(data) || "image/jpeg", "cache-control": "public, max-age=31536000, immutable", "x-content-type-options": "nosniff" } });
 }
 
-async function handle(req, env, log) {
+async function handle(req, env, log, ctx) {
   const url = new URL(req.url), path = url.pathname, method = req.method;
   if (!path.startsWith("/api/") && !path.startsWith("/img/")) return env.ASSETS.fetch(req);
   ready ??= setup(env.DB).catch((e) => { ready = undefined; throw e; });
@@ -570,18 +685,18 @@ async function handle(req, env, log) {
     if (raw.length > 60000) throw new Fail(413, "Too much data.");
     try { body = JSON.parse(raw || "{}") || {}; } catch { throw new Fail(400, "Bad request."); }
   }
-  const res = await route({ req, env, url, body, id, ip: req.headers.get("cf-connecting-ip") || "local" });
+  const res = await route({ req, env, url, body, id, ctx, ip: req.headers.get("cf-connecting-ip") || "local" });
   if (path.startsWith("/api/admin/") && method !== "GET") cached.at = 0;
   return res;
 }
 
 // One line of JSON per request, for Cloudflare's logs. Only the kind of request is written, never names, numbers or searches.
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const start = Date.now(), log = { route: "other" };
     let res;
     try {
-      res = await handle(req, env, log);
+      res = await handle(req, env, log, ctx);
     } catch (e) {
       if (e instanceof Fail) res = reply({ error: e.message }, e.status);
       else {

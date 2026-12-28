@@ -197,3 +197,6 @@ main>.notice{margin:0 0 .75rem;max-width:none}
 @keyframes pulse{to{opacity:.5}}
 @media (max-width:44rem){.skeleton .s-pic{height:8rem}}
 @media (prefers-reduced-motion:reduce){.skeleton i{animation:none}}
+.privacy{margin-top:1rem}
+.panel>.privacy:only-child{margin:0}
+.privacy summary{cursor:pointer;min-height:2.75rem;padding-top:.6rem;font-weight:700}

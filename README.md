@@ -28,14 +28,22 @@ Later pushes to the branch you connected go live by themselves. They never overw
 - **Low stock** shows at the top of admin for counted products with 5 or fewer left.
 - **Paid**: tick it on an order when it is delivered *and* you have the money. Customers can't cancel orders or delete accounts; only you can cancel an order.
 - **Changing orders**: customers can change an order for 10 minutes. Change the time or switch it off under **Orders**. It locks once you confirm money.
-- **Closing the shop**: the button under **Orders** stops new orders and shows customers your message.
-- **New order sound**: turn it on under **Orders** each time you open admin, and keep that page open. It checks every 20 seconds.
+- **Closing the shop**: the button under **Orders** stops new orders and shows customers your message. To open and close by the clock, fill **Take orders from** and **Until** in **Shop details**.
+- **Order alerts**: tap **Turn on order alerts** under **Orders** on each phone or computer that should get them. They arrive even when admin is closed.
+  Alerts go through the browser maker's own service (Google, Apple, Microsoft or Mozilla) and carry no customer details. Changing the admin password ends them until you log in again on that device.
+  On iPhone, first add admin to the Home Screen from Safari and open it from there. In Brave, turn on "Use Google services for push messaging" in its settings.
+- **New order sound**: turn it on under **Orders**, **Sound and order settings**, each time you open admin, and keep that page open. It checks every 20 seconds.
 - **UPI in advance**: the customer gets a QR code with the amount. The site can't see your bank, so check your UPI app
   and tick **Money received** yourself.
 - **Udhaar**: tick it for a customer under **Customers**. Khatabook has no way for other software to connect, so copy each
   udhaar order into Khatabook yourself and tick **Written in Khatabook**.
 - **App**: customers can install the store from **Account** or the bottom of the store page. It updates by itself.
-- **Backup**: `npx wrangler d1 export DB --remote --output backup.sql`. The file holds customer details, so keep it private and out of GitHub.
+- **Udhaar limit**: set the most a customer may owe under **Customers**. It counts udhaar orders on this site that aren't ticked **Paid**, not what is already in Khatabook.
+- **Blocking**: tick **Blocked** under **Customers**. They can still log in and see their orders, but can't order or change one.
+- **Orders for Excel**: **Sales report**, choose the period, then **Download for Excel**.
+- **Backup**: **Shop details**, then **Download backup**. The file holds customer details, so keep it private and out of GitHub.
+  To put one back: `npx wrangler d1 execute DB --remote --file=backup.sql`. This replaces everything in the database with what is in the file. If it can't find `DB`, use the database's name from Cloudflare.
+  Customers' PINs work again only with the same `APP_SECRET`.
 - **Undo a database mistake**: Cloudflare keeps the last 7 days on the free plan. `npx wrangler d1 time-travel restore DB --timestamp=UNIX_TIME` puts the whole database back to that minute, so anything saved after it is lost.
 - **Undo a bad release**: in Cloudflare open the project, then **Deployments**, and roll back to the version before. The database is not changed by this.
 - **Logs**: each request writes one line with its kind, result and time taken (`ms`). Names, numbers and searches are never written.

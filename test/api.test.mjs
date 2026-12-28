@@ -228,6 +228,58 @@ try {
     assert.equal((await a.go("POST", "/api/orders", { items, pay: "khata" })).status, 200);
     assert.equal((await b.go("GET", "/api/me")).user.khata, false);
   });
+  await test("udhaar limit holds, even with orders at the same moment", async () => {
+    const at = "/api/admin/customers/", find = async (q) => (await admin.go("GET", "/api/admin/customers?q=" + q)).customers[0];
+    const d = new Browser(), item = P[12], items = [{ id: item.id, qty: 1 }];
+    await d.go("POST", "/api/signup", { name: "Dev", phone: "9000000002", pin: "394827" });
+    const { id } = await find("9000000002"), save = (x) => admin.go("PUT", at + id, { khata: true, khata_link: "", verified: true, ...x });
+    assert.equal((await save({ khata_limit: -5 })).status, 400);
+    assert.equal((await save({ khata_limit: item.price * 2 })).status, 200);
+    const rs = await Promise.all([1, 2, 3, 4].map(() => d.go("POST", "/api/orders", { items, pay: "khata" })));
+    assert.deepEqual(rs.map((r) => r.status).sort(), [200, 200, 409, 409]);
+    assert.equal((await find("9000000002")).owes, item.price * 2);
+    const no = rs.find((r) => r.status === 200).order.no;
+    assert.match((await d.go("PUT", "/api/orders/" + no, { items: [{ id: item.id, qty: 2 }], pay: "khata" })).error, /udhaar limit/);
+    assert.equal((await d.go("PUT", "/api/orders/" + no, { items, pay: "khata", note: "same amount" })).status, 200);
+    assert.equal((await d.go("POST", "/api/orders", { items, pay: "cod" })).status, 200);
+    await admin.go("PUT", "/api/admin/orders/" + no, { status: "done" }); // paid, so there is room again
+    assert.equal((await d.go("POST", "/api/orders", { items, pay: "khata" })).status, 200);
+    // Saving other things about the customer keeps the limit.
+    await admin.go("PUT", at + id, { khata: true, khata_link: "" });
+    assert.equal((await find("9000000002")).khata_limit, item.price * 2);
+    // Blocked: can still log in and see orders, but not place or change them.
+    await save({ blocked: true });
+    assert.equal((await d.go("POST", "/api/orders", { items })).status, 403);
+    assert.equal((await d.go("PUT", "/api/orders/" + no, { items })).status, 403);
+    assert.equal((await d.go("GET", "/api/orders")).orders.length, 4);
+    await save({ blocked: false });
+    assert.equal((await d.go("POST", "/api/orders", { items })).status, 200);
+  });
+  await test("finding orders by number, phone, name and day", async () => {
+    const find = async (q) => (await admin.go("GET", "/api/admin/orders?" + q)).orders, all = await find("");
+    assert.deepEqual((await find("q=" + no)).map((o) => o.no), [no]);
+    const dev = all.filter((o) => o.name === "Dev").map((o) => o.no);
+    for (const q of ["dEv", "9000000002", "%2B91 90000 00002", "0000002"]) assert.deepEqual((await find("q=" + q)).map((o) => o.no), dev, q);
+    assert.equal((await find("q=nobody")).length, 0);
+    const day = Math.floor((Date.now() / 1000 + 19800) / 86400);
+    assert.equal((await find(`from=${day}&to=${day + 1}`)).length, all.length);
+    assert.equal((await find(`from=${day - 3}&to=${day}`)).length, 0);
+  });
+  await test("backup gives every row, but no login or alert keys", async () => {
+    const { tables, make, images } = await admin.go("GET", "/api/admin/backup");
+    assert.deepEqual(tables, ["shop", "categories", "products", "users", "orders"]);
+    assert.ok(images.length >= 2 && make.some((m) => m.name === "orders_key") && make[0].type === "table");
+    await admin.go("GET", "/api/admin/push"); // makes the alert key
+    assert.ok(!(await admin.go("GET", "/api/admin/backup?table=shop")).rows.some((r) => r.key === "push_key"));
+    assert.equal((await admin.go("GET", "/api/admin/backup?table=products")).rows.length, (await admin.go("GET", "/api/admin/all")).products.length);
+    const { rows } = await admin.go("GET", "/api/admin/backup?table=orders");
+    assert.equal((await admin.go("GET", "/api/admin/backup?table=orders&after=" + rows[2]._row)).rows.length, rows.length - 3);
+    for (const t of ["sessions", "attempts", "pushes", "users; DROP TABLE users"]) assert.equal((await admin.go("GET", "/api/admin/backup?table=" + encodeURIComponent(t))).status, 400);
+    assert.equal((await admin.go("GET", "/api/admin/all")).backupAt, 0);
+    await admin.go("PUT", "/api/admin/backup", {});
+    assert.ok((await admin.go("GET", "/api/admin/all")).backupAt > 1e9);
+    assert.ok(!JSON.stringify((await guest.go("GET", "/api/shop")).shop).includes("backup"));
+  });
   await test("editing a price leaves the stock count alone", async () => {
     const p = (await admin.go("GET", "/api/admin/all")).products[6];
     await admin.go("PUT", "/api/admin/products/" + p.id, { ...p, stock: 9 });
@@ -247,7 +299,7 @@ try {
     assert.equal((await admin.go("GET", "/api/admin/latest")).no, live[0].no);
   });
   await test("new admin pages are closed to customers", async () => {
-    for (const [m, p] of [["GET", "report?period=today"], ["GET", "latest"], ["GET", "customers"], ["PUT", "customers/x"], ["PUT", "open"], ["PUT", "edits"]])
+    for (const [m, p] of [["GET", "report?period=today"], ["GET", "latest"], ["GET", "customers"], ["PUT", "customers/x"], ["PUT", "open"], ["PUT", "edits"], ["GET", "backup"], ["GET", "backup?table=users"], ["PUT", "backup"], ["GET", "push"], ["PUT", "push"]])
       assert.equal((await a.go(m, "/api/admin/" + p, m === "GET" ? undefined : {})).status, 401, p);
   });
   await test("PIN guessing is locked after 5 tries, even with the right PIN", async () => {
@@ -273,7 +325,7 @@ try {
     }
     const all = (await admin.go("GET", "/api/admin/orders")).orders.filter((o) => o.phone === "9123456780").map((o) => o.no);
     assert.deepEqual(seen, all);
-    assert.equal((await admin.go("GET", "/api/admin/customers?skip=1")).customers.length, 2);
+    assert.equal((await admin.go("GET", "/api/admin/customers?skip=1")).customers.length, 3);
   });
   await test("log out works, and nobody can delete an account", async () => {
     const old = { ...a.jar };

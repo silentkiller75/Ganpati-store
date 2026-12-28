@@ -2,7 +2,7 @@
 // The server checks the admin login on every request; nothing here is what keeps others out.
 {
   const view = $("view");
-  let data = null, tab = "orders", orders = [], picked = new Set(), find = "", inCategory = "", only = "", editing = null, latest = null, people = [], period = "week", show = "", open = { n: 0, owed: 0 }, edits = new Map();
+  let data = null, tab = "orders", orders = [], picked = new Set(), find = "", inCategory = "", only = "", editing = null, latest = null, people = [], period = "week", show = "", seek = "", range = null, open = { n: 0, owed: 0 }, edits = new Map();
   const cat = (id) => data.categories.find((c) => c.id === id)?.name || "";
   const percent = (p) => Math.round(((p.mrp - p.price) / p.mrp) * 100);
   const discounted = (mrp, off) => (off > 0 ? Math.min(mrp, Math.max(1, Math.round((mrp * (100 - off)) / 100))) : mrp);
@@ -55,6 +55,95 @@
     if (data && tab === "orders" && !busy()) refreshOrders();
   };
   setInterval(check, 20000);
+  // ---- order alerts: arrive even when this page is closed ----
+  const canAlert = !window.localServer && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  let alertsOn = false;
+  const device = async () => (await (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription()) || null;
+  // Tells the server this device is still on. Done each time admin opens, because changing the password ends alerts.
+  const syncAlerts = async () => {
+    if (!canAlert) return;
+    const d = Notification.permission === "granted" && await device().catch(() => null);
+    alertsOn = !!d && await api("PUT", "/admin/push", { endpoint: d.endpoint, on: true, quiet: true }).then(() => true, () => false);
+    drawAlerts();
+  };
+  // Off: shown above the orders. On: kept with the other settings, out of the way.
+  const drawAlerts = () => { if ($("a-alerts")) { $("a-alerts").innerHTML = alertsOn ? "" : alertsBar(); $("a-alerts-on").innerHTML = alertsOn ? alertsBar() : ""; } };
+  const alertsBar = () => canAlert ? `<button type="button" class="btn${alertsOn ? "" : " main"}" data-a="alerts">${alertsOn ? "Turn alerts off" : "Turn on order alerts"}</button><span class="sub">${alertsOn ? "This device gets an alert for each order, even when this page is closed." : "Get an alert on this phone or computer for each order, even when this page is closed."}</span>`
+    : `<span class="sub">${window.localServer ? "Order alerts work on your live store, not on this test copy." : isApple && !installed() ? "To get order alerts on iPhone: tap Share, then Add to Home Screen, and open Store admin from there." : "This browser can't show order alerts. Try Chrome."}</span>`;
+  const alertsStart = async () => {
+    if (await Notification.requestPermission() !== "granted") throw new Error("Alerts are blocked for this site. Allow notifications for it in your browser's settings, then try again.");
+    const { key } = await api("GET", "/admin/push");
+    await navigator.serviceWorker.register("sw.js");
+    const reg = await navigator.serviceWorker.ready;
+    await (await device())?.unsubscribe(); // an old one may belong to an old key
+    let d;
+    try { d = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }); } catch {
+      throw new Error(navigator.brave ? "Brave has alerts switched off. In Brave's settings, open Privacy and security, turn on “Use Google services for push messaging”, restart Brave and try again." : "This browser couldn't start alerts. Try again, or use Chrome.");
+    }
+    reg.active.postMessage("test");
+    await api("PUT", "/admin/push", { endpoint: d.endpoint, on: true });
+  };
+  const alertsStop = async () => {
+    const d = await device();
+    if (d) { await api("PUT", "/admin/push", { endpoint: d.endpoint, on: false }); await d.unsubscribe(); }
+  };
+
+  // ---- files to keep: a full backup, and orders for Excel ----
+  const today = () => new Date().toLocaleDateString("en-CA");
+  const download = (name, parts, type) => {
+    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob(parts, { type })), download: name });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  };
+  const sql = (v) => (v === null ? "NULL" : typeof v === "number" ? String(v) : `'${String(v).replace(/\0/g, "").replace(/'/g, "''")}'`);
+  const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
+  // Writes the whole database as SQL that recreates it. Pictures go in pieces, because one statement can't be over 100 KB.
+  const backup = async () => {
+    const { tables, make, images } = await api("GET", "/admin/backup"), out = [`-- Ganpati Store backup, ${new Date().toISOString()}. Private: it holds customer details.\n`];
+    for (const m of make) if (m.type === "table") out.push(`DROP TABLE IF EXISTS ${m.name};\n`);
+    for (const m of make) out.push(m.sql + ";\n");
+    for (const t of tables) for (let after = 0; ;) {
+      const { rows } = await api("GET", `/admin/backup?table=${t}&after=${after}`);
+      for (const { _row, ...r } of rows) { out.push(`INSERT INTO ${t} (${Object.keys(r).join(", ")}) VALUES (${Object.values(r).map(sql).join(", ")});\n`); after = _row; }
+      if (rows.length < 200) break;
+    }
+    for (const id of images) {
+      const res = await fetch(imgSrc(id));
+      if (!res.ok) throw new Error("A photo couldn't be read, so no backup was made. Try again.");
+      const b = new Uint8Array(await res.arrayBuffer());
+      out.push(`INSERT INTO images (id, data) VALUES (${sql(id)}, x'${hex(b.subarray(0, 40000))}');\n`);
+      for (let i = 40000; i < b.length; i += 40000) out.push(`UPDATE images SET data = CAST(data || x'${hex(b.subarray(i, i + 40000))}' AS BLOB) WHERE id = ${sql(id)};\n`);
+    }
+    download(`ganpati-backup-${today()}.sql`, out, "application/sql");
+    await api("PUT", "/admin/backup", {});
+  };
+  const backupLast = () => (data.backupAt ? `Last backup: ${new Date(data.backupAt * 1000).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}.` : "No backup yet.");
+  // A cell that starts like a formula gets a ' in front, so a customer's text can't run in Excel.
+  const cell = (v) => { const s = String(v ?? "").replace(/^(?=[=+\-@\t\r])/, "'"); return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const excel = async () => {
+    const all = [];
+    for (let before = ""; ;) {
+      const { orders: o } = await api("GET", `/admin/orders?from=${range.from}&to=${range.to}&before=${before}`);
+      all.push(...o);
+      if (o.length < 50) break;
+      before = o.at(-1).no;
+    }
+    const lines = [["Order", "Date", "Time", "Name", "Phone", "Items", "Total", "Payment", "Status", "Deliver to", "Note"], ...all.reverse().map((o) => {
+      const d = new Date(o.created * 1000), z = { timeZone: "Asia/Kolkata" };
+      return [o.no, d.toLocaleDateString("en-CA", z), d.toLocaleTimeString("en-GB", { ...z, hour: "2-digit", minute: "2-digit" }), o.name, o.phone, o.items.map((i) => `${i.name}${i.size ? ` ${i.size}` : ""} x ${i.qty}`).join("; "), o.total,
+        { cod: "Cash", upi: "UPI", khata: "Udhaar" }[o.pay], o.status === "new" ? (o.paid ? "Money received, not delivered" : "Not paid") : STATUS[o.status], o.address === "" ? "Collects" : o.address, o.note];
+    })];
+    download(`ganpati-orders-${period}-${today()}.csv`, ["\ufeff" + lines.map((l) => l.map(cell).join(",")).join("\r\n")], "text/csv");
+  };
+  // Shows a button as busy while its file is made.
+  const making = async (b, fn, done) => {
+    const words = b.textContent;
+    b.disabled = true; b.textContent = "Preparing…";
+    const ok = await run(fn, done);
+    if (b.isConnected) { b.disabled = false; b.textContent = words; }
+    return ok;
+  };
+
   const busy = () => $("a-body")?.contains(document.activeElement) && document.activeElement.matches("input, select, textarea");
 
   const login = (error = "") => {
@@ -66,6 +155,7 @@
     if (location.hash !== "#admin") return;
     frame();
     check();
+    syncAlerts();
   };
 
   const TABS = { orders: "Orders", products: "Products", report: "Sales report", categories: "Categories", shop: "Shop details", customers: "Customers" };
@@ -104,16 +194,19 @@
           <label class="btn file">Change photo<input type="file" accept="image/*" data-c="photo"></label>${c.image ? `<button type="button" class="btn" data-a="cat-nophoto">Remove photo</button>` : ""}<button type="button" class="btn danger" data-a="cat-delete">Delete</button></li>`).join("")}</ul>`);
     },
     shop() {
-      const s = data.shop, f = (k, l, t, h) => `<label for="s-${k}">${l}</label><input id="s-${k}" name="${k}" value="${esc(s[k])}" type="${t}" maxlength="300">${h ? `<p class="hint">${h}</p>` : ""}`;
-      body(`<form class="panel" id="shop-form">${f("whatsapp", "WhatsApp number for orders", "tel", "Orders open a chat with this number.")}${f("phone", "Phone shown to customers", "tel")}${f("upi", "UPI ID for advance payment", "text", "For example: name@okaxis. Customers can pay in advance once this is filled. Check it twice: money goes to this ID.")}${f("address", "Address", "text")}${f("hours", "Opening hours", "text", "For example: 7 am to 10 pm, every day")}${f("delivery", "Delivery line", "text", "Shown after the total on every order. Leave empty to hide it.")}<button class="go">Save</button></form>`);
+      const s = data.shop, time = (k, l) => `<div><label for="s-${k}">${l}</label><input id="s-${k}" name="${k}" type="time" value="${s[k]}"></div>`, f = (k, l, t, h) => `<label for="s-${k}">${l}</label><input id="s-${k}" name="${k}" value="${esc(s[k])}" type="${t}" maxlength="300">${h ? `<p class="hint">${h}</p>` : ""}`;
+      body(`<form class="panel" id="shop-form">${f("whatsapp", "WhatsApp number for orders", "tel", "Orders open a chat with this number.")}${f("phone", "Phone shown to customers", "tel")}${f("upi", "UPI ID for advance payment", "text", "For example: name@okaxis. Customers can pay in advance once this is filled. Check it twice: money goes to this ID.")}${f("address", "Address", "text")}${f("hours", "Opening hours", "text", "For example: 7 am to 10 pm, every day")}<div class="e-two even">${time("open_from", "Take orders from")}${time("open_to", "Until")}</div><p class="hint">Outside these times the store takes no orders and tells customers when it opens. Leave both empty to take orders day and night.</p>${f("delivery", "Delivery line", "text", "Shown after the total on every order. Leave empty to hide it.")}<button class="go">Save</button></form>
+        <div class="panel"><h2>Backup</h2><p>One file with all your products, photos, customers and orders. Keep it in Google Drive or on a computer, and don't share it: it holds your customers' details.</p><p class="sub" id="b-last">${backupLast()}</p><button type="button" class="btn main" data-a="backup">Download backup</button></div>`);
     },
     async report() {
-      body(`<div class="a-tabs" role="group" aria-label="Period">${Object.entries(PERIODS).map(([k, v]) => `<button type="button" data-a="period" data-v="${k}" aria-pressed="${k === period}">${v}</button>`).join("")}</div><div id="r-body"><p class="sub">Loading</p></div>`);
+      body(`<div class="a-tabs" role="group" aria-label="Period">${Object.entries(PERIODS).map(([k, v]) => `<button type="button" data-a="period" data-v="${k}" aria-pressed="${k === period}">${v}</button>`).join("")}<button type="button" class="btn" data-a="excel" id="r-excel" hidden>Download for Excel</button></div><div id="r-body"><p class="sub">Loading</p></div>`);
       const want = period, r = await run(() => api("GET", "/admin/report?period=" + want));
-      if (r && $("r-body") && want === period) $("r-body").innerHTML = report(r);
+      if (!r || !$("r-body") || want !== period) return;
+      $("r-body").innerHTML = report(r);
+      range = r; $("r-excel").hidden = !r.days.length && !r.cancelled;
     },
     async customers() {
-      body(`<p class="sub">Tick “Udhaar” for people you give credit to. Only they can choose it when ordering.</p><div class="a-tools two"><input id="p-find" type="search" placeholder="Find by name or number" aria-label="Find a customer"></div><ul class="a-rows a-people" id="p-rows"></ul><button type="button" class="btn" id="p-more" data-a="more-people" hidden>Show more customers</button>`);
+      body(`<p class="sub">Tick “Udhaar” for people you give credit to. Only they can choose it when ordering. “Blocked” stops someone from ordering; their account and orders stay.</p><div class="a-tools two"><input id="p-find" type="search" placeholder="Find by name or number" aria-label="Find a customer"></div><ul class="a-rows a-people" id="p-rows"></ul><button type="button" class="btn" id="p-more" data-a="more-people" hidden>Show more customers</button>`);
       await findPeople("");
     },
   };
@@ -126,15 +219,16 @@
     people = skip ? [...people, ...r.customers] : r.customers;
     $("p-more").hidden = !r.more;
     $("p-rows").innerHTML = people.map((u) => `<li data-id="${u.id}"><div><h2>${esc(u.name)}</h2><p class="size"><a href="tel:+91${u.phone}">${u.phone}</a> · ${u.orders} ${u.orders === 1 ? "order" : "orders"}</p>${u.address ? `<p class="size">${esc(u.address)}</p>` : ""}</div>
-      <div><label class="a-tick"><input type="checkbox" data-u="verified" ${u.verified ? "checked" : ""}>Number checked</label><br><label class="a-tick"><input type="checkbox" data-u="khata" ${u.khata ? "checked" : ""}>Udhaar</label></div>
-      <input type="url" data-u="khata_link" value="${esc(u.khata_link)}" placeholder="Khatabook link (optional)" aria-label="Khatabook link for ${esc(u.name)}" ${u.khata ? "" : "hidden"}>
+      <div><label class="a-tick"><input type="checkbox" data-u="verified" ${u.verified ? "checked" : ""}>Number checked</label><br><label class="a-tick"><input type="checkbox" data-u="khata" ${u.khata ? "checked" : ""}>Udhaar</label><br><label class="a-tick"><input type="checkbox" data-u="blocked" ${u.blocked ? "checked" : ""}>Blocked</label></div>
+      <div><div class="a-khata" ${u.khata ? "" : "hidden"}><label>Udhaar limit ₹<input type="number" data-u="khata_limit" min="0" step="1" inputmode="numeric" value="${u.khata_limit ?? ""}" placeholder="No limit"></label><p class="size">Not paid on this site: ${rupees(u.owes)}</p>
+        <input type="url" data-u="khata_link" value="${esc(u.khata_link)}" placeholder="Khatabook link (optional)" aria-label="Khatabook link for ${esc(u.name)}"></div></div>
       <button type="button" class="btn" data-a="pin">New PIN</button><p class="notice pin" role="status" hidden></p></li>`).join("") || `<li class="sub">${q ? "Nobody matches." : "No customers yet."}</li>`;
   };
   const savePerson = async (input) => {
-    const li = input.closest("[data-id]"), u = people.find((x) => x.id === li.dataset.id), box = li.querySelector('[data-u="khata"]'), seen = li.querySelector('[data-u="verified"]'), link = li.querySelector('[data-u="khata_link"]');
-    const next = { khata: box.checked ? 1 : 0, khata_link: link.value.trim(), verified: seen.checked ? 1 : 0 };
-    if (await run(() => api("PUT", "/admin/customers/" + u.id, next), `${u.name} saved`)) Object.assign(u, next); else { box.checked = !!u.khata; seen.checked = !!u.verified; link.value = u.khata_link; }
-    link.hidden = !u.khata;
+    const li = input.closest("[data-id]"), u = people.find((x) => x.id === li.dataset.id), box = li.querySelector('[data-u="khata"]'), seen = li.querySelector('[data-u="verified"]'), stop = li.querySelector('[data-u="blocked"]'), max = li.querySelector('[data-u="khata_limit"]'), link = li.querySelector('[data-u="khata_link"]');
+    const next = { khata: box.checked ? 1 : 0, khata_link: link.value.trim(), khata_limit: max.validity.badInput ? -1 : max.value === "" ? null : Number(max.value), verified: seen.checked ? 1 : 0, blocked: stop.checked ? 1 : 0 };
+    if (await run(() => api("PUT", "/admin/customers/" + u.id, next), `${u.name} ${next.blocked !== u.blocked ? (next.blocked ? "is blocked" : "can order again") : "saved"}`)) Object.assign(u, next); else { box.checked = !!u.khata; seen.checked = !!u.verified; stop.checked = !!u.blocked; link.value = u.khata_link; max.value = u.khata_limit ?? ""; }
+    li.querySelector(".a-khata").hidden = !u.khata;
   };
 
   // ---- sales report ----
@@ -172,7 +266,7 @@
     return `Hello ${o.name}, ${what}${ask}\n- Ganpati Store`;
   };
   const orderRow = (o) => `<li class="order" data-no="${o.no}"><div class="order-top"><h2>Order ${o.no}</h2><span class="status ${o.status}">${STATUS[o.status]}</span></div>
-    <p>${esc(o.name)}${o.phone ? `, <a href="tel:+91${o.phone}">${o.phone}</a>${o.verified ? ` <span class="ok">Number checked</span>` : ""}` : ""}</p><p class="sub">${when(o.created)}</p>
+    <p>${esc(o.name)}${o.phone ? `, <a href="tel:+91${o.phone}">${o.phone}</a>${o.verified ? ` <span class="ok">Number checked</span>` : ""}${o.blocked ? ` <span class="low">Blocked</span>` : ""}` : ""}</p><p class="sub">${when(o.created)}</p>
     ${o.phone && !o.verified && o.status === "new" ? `<div class="notice"><p><b>Check the number before packing.</b> Open the chat. If this order is there, the number is really theirs. If the chat is empty, the number is wrong or fake.</p><div class="a-jobs"><a class="btn" href="https://wa.me/91${o.phone}" target="_blank" rel="noopener">Open chat</a><button type="button" class="btn main" data-a="verify">Number matches</button></div></div>` : ""}
     ${o.edited ? `<p class="notice"><b>Changed by the customer</b> on ${when(o.edited)}. Use this list, not the first WhatsApp message.</p>` : ""}${Date.now() < o.until ? `<p class="notice">The customer can change this until ${clock(o.until)}. Pack it after that.</p>` : ""}
     <ul>${o.items.map((i) => `<li><span>${esc(i.name)} <span class="size">${esc(i.size)} × ${i.qty}</span></span><b>${rupees(i.price * i.qty)}</b></li>`).join("")}</ul>
@@ -182,19 +276,23 @@
     ${o.status === "cancelled" ? "" : `<label class="a-tick paid"><input type="checkbox" data-o="done" ${o.status === "done" ? "checked" : ""}>Paid (delivered and money received)</label>`}
     ${o.phone || o.status === "new" ? `<div class="a-jobs">${o.phone ? `<a class="btn" href="${waTo(o.phone, updateText(o))}" target="_blank" rel="noopener">Send update</a>` : ""}${o.pay === "khata" && !o.noted && o.status !== "cancelled" ? `<button type="button" class="btn" data-a="khata-copy">Copy for Khatabook</button>` : ""}${/^https:/.test(o.khata_link) ? `<a class="btn" href="${esc(o.khata_link)}" target="_blank" rel="noopener">Open Khatabook</a>` : ""}${o.status === "new" ? `<button type="button" class="btn danger" data-a="cancel-order">Cancel order</button>` : ""}</div>` : ""}</li>`;
   const openBar = () => data.shop.closed ? `<div class="a-bar shut"><span class="dot"></span><b>Shop is closed. No new orders.</b><button type="button" class="btn main" data-a="open">Open the shop</button></div>`
-    : `<div class="a-bar"><span class="dot"></span><b>Shop is open</b><input id="a-closed" maxlength="120" placeholder="Message, like: Opens at 7 am" aria-label="Message to show while closed"><button type="button" class="btn" data-a="shut">Close the shop</button></div>`;
+    : data.resting ? `<div class="a-bar shut"><span class="dot"></span><b>Closed for now. Opens by itself at ${data.times.from}.</b><span class="sub">Change the times in Shop details.</span></div>`
+    : `<div class="a-bar"><span class="dot"></span><b>Shop is open${data.times ? ` until ${data.times.to}` : ""}</b><input id="a-closed" maxlength="120" placeholder="Message, like: Opens at 7 am" aria-label="Message to show while closed"><button type="button" class="btn" data-a="shut">Close the shop</button></div>`;
   const drawOrders = (more) => {
-    const khata = orders.filter((o) => o.pay === "khata" && !o.noted && o.status !== "cancelled").length;
-    body(`${openBar()}<div class="a-bar"><button type="button" class="btn" data-a="sound">${soundOn() ? "Turn sound off" : "Turn on new order sound"}</button><span class="sub">${soundOn() ? "Rings for new orders while this page stays open." : "Off. Tap to hear a ring for each new order."}</span></div>
-      <div class="a-bar"><label class="a-tick"><input type="checkbox" id="a-edits" ${data.shop.edit_on ? "checked" : ""}>Customers can change an order for</label><input id="a-minutes" type="number" min="1" max="1440" step="1" inputmode="numeric" value="${data.shop.edit_minutes}" aria-label="Minutes"><span>minutes after placing it</span></div>
-      <div class="a-tabs" role="group" aria-label="Which orders">${[["", "All orders"], ["open", "Not paid yet"]].map(([k, v]) => `<button type="button" data-a="show" data-v="${k}" aria-pressed="${k === show}">${v}</button>`).join("")}</div>
-      <p class="sub">${open.n ? `${open.n} ${open.n === 1 ? "order" : "orders"} not ticked Paid. ${rupees(open.owed)} still to collect.${khata ? ` ${khata} to write in Khatabook.` : ""}` : orders.length || show ? "Nothing left to collect." : "No orders yet. They appear here as customers place them."}</p><ul class="orders">${orders.map(orderRow).join("")}</ul>
+    const settings = $("a-more")?.open ? "open" : "", khata = orders.filter((o) => o.pay === "khata" && !o.noted && o.status !== "cancelled").length;
+    const due = (orders.length || seek) && Date.now() / 1000 - data.backupAt > 30 * 86400;
+    body(`${due ? `<div class="notice a-refill"><p><b>${backupLast()}</b> Save one each month, so you never lose your orders and customers.</p><button type="button" class="btn" data-a="backup">Download backup</button></div>` : ""}${openBar()}<div class="a-bar" id="a-alerts"></div><details class="a-more" id="a-more" ${settings}><summary>Sound and order settings</summary><div class="a-bar" id="a-alerts-on"></div><div class="a-bar"><button type="button" class="btn" data-a="sound">${soundOn() ? "Turn sound off" : "Turn on new order sound"}</button><span class="sub">${soundOn() ? "Rings for new orders while this page stays open." : "Off. Tap to hear a ring for each new order."}</span></div>
+      <div class="a-bar"><label class="a-tick"><input type="checkbox" id="a-edits" ${data.shop.edit_on ? "checked" : ""}>Customers can change an order for</label><input id="a-minutes" type="number" min="1" max="1440" step="1" inputmode="numeric" value="${data.shop.edit_minutes}" aria-label="Minutes"><span>minutes after placing it</span></div></details>
+      <div class="a-tabs" role="group" aria-label="Which orders">${[["", "All orders"], ["open", "Not paid yet"]].map(([k, v]) => `<button type="button" data-a="show" data-v="${k}" aria-pressed="${k === show}">${v}</button>`).join("")}<input id="o-find" type="search" value="${esc(seek)}" placeholder="Order number, name or phone" aria-label="Find an order"></div>
+      <p class="sub">${seek && !orders.length ? "No order matches." : open.n ? `${open.n} ${open.n === 1 ? "order" : "orders"} not ticked Paid. ${rupees(open.owed)} still to collect.${khata ? ` ${khata} to write in Khatabook.` : ""}` : orders.length || show ? "Nothing left to collect." : "No orders yet. They appear here as customers place them."}</p><ul class="orders">${orders.map(orderRow).join("")}</ul>
       ${more ? `<button type="button" class="btn" data-a="older">Show older orders</button>` : ""}`);
+    drawAlerts();
   };
   const timed = (list) => list.map((o) => ({ ...o, until: Date.now() + o.editFor * 1000 }));
+  const listing = () => `/admin/orders?show=${show}&q=${encodeURIComponent(seek.trim())}`;
   const refreshOrders = async () => {
-    const want = show, r = await run(() => api("GET", "/admin/orders?show=" + want));
-    if (r && tab === "orders" && want === show && $("a-body")) { orders = timed(r.orders); open = r.open; drawOrders(orders.length === 50); }
+    const want = listing(), r = await run(() => api("GET", want));
+    if (r && tab === "orders" && want === listing() && $("a-body")) { orders = timed(r.orders); open = r.open; data.resting = r.resting; drawOrders(orders.length === 50); }
   };
   // New orders are noticed by check() above; this also picks up ones that customers cancel.
   setInterval(() => {
@@ -302,6 +400,18 @@
       const no = +b.closest("[data-no]").dataset.no;
       if (await run(async () => { await api("PUT", "/admin/orders/" + no, { status: "cancelled" }); await reload(); }, `Order ${no} cancelled`)) refreshOrders();
     },
+    alerts: async (b) => {
+      b.disabled = true;
+      const next = !alertsOn;
+      if (await run(next ? alertsStart : alertsStop, next ? "Alerts are on. A first one should appear now." : "Alerts are off on this device")) alertsOn = next;
+      drawAlerts();
+    },
+    backup: async (b) => {
+      if (!await making(b, backup, "Backup made. Look in your Downloads.")) return;
+      data.backupAt = Math.floor(Date.now() / 1000);
+      if (tab === "orders") drawOrders(orders.length > 0 && orders.length % 50 === 0); else if ($("b-last")) $("b-last").textContent = backupLast();
+    },
+    excel: (b) => making(b, excel, "Made. Look in your Downloads."),
     open: () => setOpen(true),
     shut: () => setOpen(false),
     sound: async () => {
@@ -318,7 +428,7 @@
       const x = await run(() => api("POST", "/admin/reset-pin", { phone: u.phone }));
       if (x) { out.hidden = false; out.innerHTML = `New PIN: <b class="big">${x.pin}</b><br>Send it to ${esc(u.name)} on WhatsApp. They can change it under Account.`; }
     },
-    older: async () => { const r = await run(() => api("GET", `/admin/orders?show=${show}&before=${orders.at(-1).no}`)); if (r) { orders.push(...timed(r.orders)); drawOrders(r.orders.length === 50); } },
+    older: async () => { const r = await run(() => api("GET", `${listing()}&before=${orders.at(-1).no}`)); if (r) { orders.push(...timed(r.orders)); drawOrders(r.orders.length === 50); } },
     new: () => openEdit(null),
     edit: (b) => openEdit(data.products.find((p) => p.id === b.closest("[data-id]").dataset.id)),
     close: () => $("edit").close(),
@@ -346,6 +456,14 @@
   on("input", (e) => {
     const t = e.target;
     if (t.id === "p-find") { clearTimeout(typing); typing = setTimeout(() => findPeople(t.value), 300); }
+    if (t.id === "o-find") {
+      seek = t.value; clearTimeout(typing);
+      typing = setTimeout(async () => {
+        await refreshOrders();
+        const box = $("o-find"); // drawn again with the results, so keep the cursor where it was
+        if (box && document.activeElement === document.body) { box.focus(); box.setSelectionRange(seek.length, seek.length); }
+      }, 300);
+    }
     if (t.id === "a-find") { find = t.value; clearTimeout(typing); typing = setTimeout(rows, 150); }
     if (t.id === "e-mrp" || t.id === "e-off") { const m = Number($("e-mrp").value); if (m > 0) $("e-price").value = discounted(m, Number($("e-off").value)); }
     if (t.id === "e-price") { const m = Number($("e-mrp").value), n = Number(t.value); if (m > 0 && n > 0 && n <= m) $("e-off").value = percent({ mrp: m, price: n }); }
