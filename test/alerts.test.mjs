@@ -122,4 +122,15 @@ await test("order times: open and closed by the Indian clock, also past midnight
     await at("03:00", false);
   } finally { Date.now = real; }
 });
+await test("report puts each order in the right Indian day and hour", async () => {
+  const day = Math.floor((Date.now() / 1000 + 19800) / 86400) - 20, put = (h, m, total) => db.run("INSERT INTO orders (user_id, name, phone, items, total, created) VALUES ('x', 'X', '', '[]', ?, ?)", [total, day * 86400 - 19800 + h * 3600 + m * 60]);
+  put(0, 0, 1); put(5, 59, 2); put(6, 0, 4); put(11, 59, 8); put(12, 0, 16); put(16, 59, 32); put(17, 0, 64); put(20, 59, 128); put(21, 0, 256); put(23, 59, 512);
+  const get = async (q = "") => go("owner", "GET", `/api/admin/report?from=${day}&to=${day + 1}${q}`), sales = (r) => r.days.reduce((s, d) => s + d.sales, 0);
+  const all = await get();
+  assert.equal(sales(all), 1023);
+  assert.deepEqual(all.hours.map((h) => h.hour), [0, 5, 6, 11, 12, 16, 17, 20, 21, 23]);
+  assert.deepEqual(await Promise.all(["morning", "afternoon", "evening", "night"].map(async (t) => sales(await get("&time=" + t)))), [12, 48, 192, 771]);
+  assert.equal(sales(await go("owner", "GET", `/api/admin/report?from=${day + 1}&to=${day + 2}`)), 0);
+  assert.equal((await go("owner", "GET", `/api/admin/report?from=${day + 1}&to=${day + 2}`)).before.sales, 1023);
+});
 console.log("Alert checks passed.");

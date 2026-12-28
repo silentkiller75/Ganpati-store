@@ -27,7 +27,7 @@ const TABLES = [
 ];
 
 // Changes made after the first version went live. Each is added once; data already there is kept.
-const SCHEMA = "6";
+const SCHEMA = "7";
 const UPGRADES = [
   `ALTER TABLE users ADD COLUMN address TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE users ADD COLUMN khata INTEGER NOT NULL DEFAULT 0`, // 1 = may buy on udhaar
@@ -44,6 +44,7 @@ const UPGRADES = [
   `ALTER TABLE users ADD COLUMN blocked INTEGER NOT NULL DEFAULT 0`, // 1 = may log in and see their orders, but not order
   `ALTER TABLE users ADD COLUMN khata_limit REAL`, // most they may owe on udhaar, NULL = no limit
   `CREATE TABLE IF NOT EXISTS pushes (endpoint TEXT PRIMARY KEY, tag TEXT NOT NULL, created INTEGER NOT NULL)`, // the owner's devices that get order alerts
+  `ALTER TABLE users ADD COLUMN app INTEGER NOT NULL DEFAULT 0`, // 1 = has opened the installed app while logged in
   `CREATE INDEX IF NOT EXISTS orders_open ON orders (no) WHERE status NOT IN ('done', 'cancelled')`,
 ];
 
@@ -142,10 +143,16 @@ async function startSession(env, kind, userId, tag = "") {
 async function userOf(req, env) {
   const token = readCookie(req, "user");
   if (!token) return null;
-  return env.DB.prepare(`SELECT u.id, u.name, u.phone, u.address, u.khata, u.khata_link, u.khata_limit, u.verified, u.blocked FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.expires > ?`)
+  return env.DB.prepare(`SELECT u.id, u.name, u.phone, u.address, u.khata, u.khata_link, u.khata_limit, u.verified, u.blocked, u.app FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.expires > ?`)
     .bind(await sha(token), now()).first();
 }
-const userOut = (u) => ({ name: u.name, phone: u.phone, address: u.address || "", verified: !!u.verified, khata: !!u.khata, khataLink: u.khata ? u.khata_link : "" });
+// With what this customer buys most often, from their last 10 orders, so the store can offer it again.
+async function userWithUsual(env, u) {
+  const r = await env.DB.prepare(`SELECT json_extract(i.value,'$.id') AS id FROM (SELECT no, items FROM orders WHERE user_id = ? AND status <> 'cancelled' ORDER BY no DESC LIMIT 10) o, json_each(o.items) i
+    GROUP BY 1 ORDER BY COUNT(*) DESC, MAX(o.no) DESC LIMIT 12`).bind(u.id).all();
+  return { ...userOut(u), again: r.results.map((x) => x.id) };
+}
+const userOut = (u) => ({ name: u.name, phone: u.phone, address: u.address || "", verified: !!u.verified, khata: !!u.khata, khataLink: u.khata ? u.khata_link : "", app: !!u.app });
 async function needUser(req, env) {
   const u = await userOf(req, env);
   if (!u) throw new Fail(401, "Please log in.");
@@ -270,7 +277,7 @@ const routes = {
   "GET /api/shop": async ({ env }) => reply(forShoppers(await catalogue(env.DB))),
   "GET /api/me": async ({ req, env }) => {
     const u = await userOf(req, env);
-    return reply({ user: u && userOut(u) });
+    return reply({ user: u && await userWithUsual(env, u) });
   },
 
   // ---- customers ----
@@ -295,7 +302,7 @@ const routes = {
     const hash = await hmac(env.APP_SECRET, (u ? u.salt : "none") + pin);
     if (!u || !same(hash, u.pin)) throw new Fail(401, "The phone number or PIN is wrong.");
     await env.DB.prepare(`DELETE FROM attempts WHERE key IN (?, ?)`).bind(`login:${phone}:${ip}`, "login:" + phone).run();
-    return reply({ user: userOut(u) }, 200, await startSession(env, "user", u.id));
+    return reply({ user: await userWithUsual(env, u) }, 200, await startSession(env, "user", u.id));
   },
   "POST /api/logout": async ({ req, env }) => {
     const token = readCookie(req, "user");
@@ -305,7 +312,11 @@ const routes = {
   "PUT /api/me": async ({ req, env, body }) => {
     const u = await needUser(req, env), name = text(body.name, 60, "Name", true), address = addressOf(body.address);
     await env.DB.prepare(`UPDATE users SET name = ?, address = ? WHERE id = ?`).bind(name, address, u.id).run();
-    return reply({ user: userOut({ ...u, name, address }) });
+    return reply({ user: await userWithUsual(env, { ...u, name, address }) });
+  },
+  "POST /api/app": async ({ req, env }) => {
+    await env.DB.prepare(`UPDATE users SET app = 1 WHERE id = ?`).bind((await needUser(req, env)).id).run();
+    return reply({ ok: true });
   },
   "POST /api/pin": async ({ req, env, body }) => {
     const u = await needUser(req, env), old = pinOf(body.old), pin = pinOf(body.pin);
@@ -516,24 +527,32 @@ const routes = {
     return reply({ no: r.results[0]?.no || 0, last: last && { no: last.no, total: last.total, changed: !!last.edited }, edited: r.results.filter((o) => o.edited).map((o) => [o.no, o.edited]) });
   },
   "GET /api/admin/report": async ({ env, url }) => {
-    const day = Math.floor((now() + IST) / DAY), date = new Date((now() + IST) * 1000), y = date.getUTCFullYear(), m = date.getUTCMonth();
-    const month = (k) => Date.UTC(y, m + k, 1) / 1000 / DAY;
-    const span = { today: [day, day + 1], week: [day - 6, day + 1], month: [month(0), day + 1], last: [month(-1), month(0)] }[url.searchParams.get("period")];
-    if (!span) throw new Fail(400, "Unknown period.");
-    const range = span.map((d) => d * DAY - IST), live = `created >= ?1 AND created < ?2 AND status <> 'cancelled'`;
-    const [days, pays, top, gone, owed] = await env.DB.batch([
-      env.DB.prepare(`SELECT CAST((created + ${IST}) / ${DAY} AS INTEGER) AS day, COUNT(*) AS orders, SUM(total) AS sales FROM orders WHERE ${live} GROUP BY 1`).bind(...range),
-      env.DB.prepare(`SELECT pay, COUNT(*) AS orders, SUM(total) AS sales FROM orders WHERE ${live} GROUP BY pay`).bind(...range),
-      env.DB.prepare(`SELECT json_extract(i.value,'$.name') AS name, json_extract(i.value,'$.size') AS size, SUM(json_extract(i.value,'$.qty')) AS qty, SUM(json_extract(i.value,'$.qty') * json_extract(i.value,'$.price')) AS sales
-        FROM orders, json_each(orders.items) i WHERE ${live} GROUP BY json_extract(i.value,'$.id') ORDER BY sales DESC LIMIT 10`).bind(...range),
-      env.DB.prepare(`SELECT COUNT(*) AS n FROM orders WHERE created >= ? AND created < ? AND status = 'cancelled'`).bind(...range),
-      env.DB.prepare(`SELECT SUM(total) AS n FROM orders WHERE ${live} AND status <> 'done' AND paid = 0`).bind(...range),
+    const get = (k, none) => (url.searchParams.has(k) ? Number(url.searchParams.get(k)) : none), day = today();
+    const from = get("from", day - 6), to = get("to", day + 1), n = to - from;
+    if (!Number.isInteger(from) || !Number.isInteger(to) || n < 1) throw new Fail(400, "Choose the days again.");
+    if (n > 366) throw new Fail(400, "Choose up to one year at a time.");
+    const range = [from, to].map((d) => d * DAY - IST), before = [from - n, from].map((d) => d * DAY - IST);
+    const span = `FROM orders o WHERE o.created >= ?1 AND o.created < ?2 ${filters(url)}`, live = `${span} AND o.status <> 'cancelled'`;
+    const [days, hours, pays, top, gone, owed, old] = await env.DB.batch([
+      env.DB.prepare(`SELECT CAST((o.created + ${IST}) / ${DAY} AS INTEGER) AS day, COUNT(*) AS orders, SUM(o.total) AS sales ${live} GROUP BY 1`).bind(...range),
+      env.DB.prepare(`SELECT ${HOUR} AS hour, COUNT(*) AS orders, SUM(o.total) AS sales ${live} GROUP BY 1`).bind(...range),
+      env.DB.prepare(`SELECT o.pay, COUNT(*) AS orders, SUM(o.total) AS sales ${live} GROUP BY o.pay`).bind(...range),
+      env.DB.prepare(`${SOLD.replace("WHERE", `WHERE o.status <> 'cancelled' ${filters(url)} AND`)} ORDER BY sales DESC, name LIMIT 200`).bind(...range),
+      env.DB.prepare(`SELECT COUNT(*) AS n ${span} AND o.status = 'cancelled'`).bind(...range),
+      env.DB.prepare(`SELECT SUM(o.total) AS n ${live} AND o.status <> 'done' AND o.paid = 0`).bind(...range),
+      env.DB.prepare(`SELECT COUNT(*) AS orders, COALESCE(SUM(o.total), 0) AS sales ${live}`).bind(...before),
     ]);
-    return reply({ from: span[0], to: span[1], days: days.results, pays: pays.results, top: top.results, cancelled: gone.results[0].n, unpaid: owed.results[0].n || 0 });
+    return reply({ from, to, days: days.results, hours: hours.results, pays: pays.results, top: top.results, cancelled: gone.results[0].n, unpaid: owed.results[0].n || 0, before: old.results[0] });
+  },
+  // What sold most today, in the last 7 days and in the last 30 days.
+  "GET /api/admin/most": async ({ env }) => {
+    const end = (today() + 1) * DAY - IST;
+    const r = await env.DB.batch([1, 7, 30].map((n) => env.DB.prepare(`${SOLD.replace("WHERE", "WHERE o.status <> 'cancelled' AND")} ORDER BY qty DESC, sales DESC, name LIMIT 3`).bind(end - n * DAY, end)));
+    return reply({ today: r[0].results, week: r[1].results, month: r[2].results });
   },
   "GET /api/admin/customers": async ({ env, url }) => {
     const q = (url.searchParams.get("q") || "").trim().slice(0, 60);
-    const r = await env.DB.prepare(`SELECT id, name, phone, address, khata, khata_link, khata_limit, verified, blocked, (SELECT COUNT(*) FROM orders WHERE user_id = users.id) AS orders,
+    const r = await env.DB.prepare(`SELECT id, name, phone, address, khata, khata_link, khata_limit, verified, blocked, app, (SELECT COUNT(*) FROM orders WHERE user_id = users.id) AS orders,
       (SELECT COALESCE(SUM(total), 0) FROM orders WHERE user_id = users.id AND pay = 'khata' AND ${OPEN}) AS owes FROM users
       WHERE ?1 = '' OR instr(lower(name), lower(?1)) OR instr(phone, ?1) ORDER BY created DESC, id LIMIT 51 OFFSET ?2`).bind(q, Math.max(0, parseInt(url.searchParams.get("skip"), 10) || 0)).all();
     return reply({ customers: r.results.slice(0, 50), more: r.results.length > 50 });
@@ -554,11 +573,14 @@ const routes = {
     const { shop } = await catalogue(env.DB), q = (url.searchParams.get("q") || "").trim().slice(0, 60), from = Number(url.searchParams.get("from")) || 0, to = Number(url.searchParams.get("to")) || 1e6;
     // A short number is an order number, a longer one is part of a phone number, and anything else is a name.
     const match = !q ? "?2 = ''" : /^\d{1,6}$/.test(q) ? "o.no = CAST(?2 AS INTEGER)" : /^[\d\s+-]+$/.test(q) ? "instr(o.phone, ?2)" : "instr(lower(o.name), lower(?2))";
-    const [r, sum] = await env.DB.batch([env.DB.prepare(`SELECT o.no, o.name, o.phone, o.items, o.total, o.note, o.status, o.address, o.pay, o.paid, o.noted, o.edited, o.created, COALESCE(u.khata_link, '') AS khata_link, COALESCE(u.verified, 0) AS verified, COALESCE(u.blocked, 0) AS blocked
-      FROM orders o LEFT JOIN users u ON u.id = o.user_id WHERE o.no < ?1 AND ${match} AND o.created >= ?3 AND o.created < ?4 ${url.searchParams.get("show") === "open" ? `AND o.${OPEN}` : ""} ORDER BY o.no DESC LIMIT 50`)
-        .bind(before, /^[\d\s+-]+$/.test(q) ? q.replace(/\D/g, "").replace(/^(0|91)(?=\d{10}$)/, "") : q, from * DAY - IST, to * DAY - IST),
+    const where = `${match} AND o.created >= ?3 AND o.created < ?4 ${filters(url)} ${url.searchParams.get("show") === "open" ? `AND o.${OPEN}` : ""}`;
+    const given = [/^[\d\s+-]+$/.test(q) ? q.replace(/\D/g, "").replace(/^(0|91)(?=\d{10}$)/, "") : q, from * DAY - IST, to * DAY - IST];
+    const [r, found, day, sum] = await env.DB.batch([env.DB.prepare(`SELECT o.no, o.name, o.phone, o.items, o.total, o.note, o.status, o.address, o.pay, o.paid, o.noted, o.edited, o.created, COALESCE(u.khata_link, '') AS khata_link, COALESCE(u.verified, 0) AS verified, COALESCE(u.blocked, 0) AS blocked
+      FROM orders o LEFT JOIN users u ON u.id = o.user_id WHERE o.no < ?1 AND ${where} ORDER BY o.no DESC LIMIT 50`).bind(before, ...given),
+      env.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN o.status <> 'cancelled' THEN o.total END), 0) AS total, COUNT(CASE WHEN o.status = 'cancelled' THEN 1 END) AS cancelled FROM orders o WHERE o.no < ?1 AND ${where}`).bind(Number.MAX_SAFE_INTEGER, ...given),
+      env.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(total), 0) AS sales FROM orders WHERE created >= ? AND status <> 'cancelled'`).bind(today() * DAY - IST),
       env.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN paid = 0 THEN total END), 0) AS owed FROM orders WHERE ${OPEN}`)]);
-    return reply({ orders: r.results.map(orderOut(shop)), open: sum.results[0], resting: resting(shop) });
+    return reply({ orders: r.results.map(orderOut(shop)), open: sum.results[0], found: found.results[0], today: day.results[0], resting: resting(shop) });
   },
   "PUT /api/admin/orders/:id": async ({ env, body, id }) => {
     const no = Number(id);
@@ -592,6 +614,18 @@ const routes = {
     return reply({ name: u.name, pin });
   },
 };
+// ---- filters for the report and the orders list. A day is its number since 1970, by the Indian clock. ----
+const today = () => Math.floor((now() + IST) / DAY);
+const TIMES = { morning: [6, 12], afternoon: [12, 17], evening: [17, 21], night: [21, 6] };
+const HOUR = `CAST((o.created + ${IST}) % ${DAY} / 3600 AS INTEGER)`;
+// Only words from these two lists ever reach the SQL.
+const filters = (url) => {
+  const time = url.searchParams.get("time"), pay = url.searchParams.get("pay"), [a, b] = Object.hasOwn(TIMES, time) ? TIMES[time] : [];
+  return (a === undefined ? "" : `AND ${HOUR} ${a < b ? `BETWEEN ${a} AND ${b - 1}` : `NOT BETWEEN ${b} AND ${a - 1}`} `) + (["cod", "upi", "khata"].includes(pay) ? `AND o.pay = '${pay}'` : "");
+};
+const SOLD = `SELECT json_extract(i.value,'$.id') AS id, json_extract(i.value,'$.name') AS name, json_extract(i.value,'$.size') AS size, SUM(json_extract(i.value,'$.qty')) AS qty, SUM(json_extract(i.value,'$.qty') * json_extract(i.value,'$.price')) AS sales
+  FROM orders o, json_each(o.items) i WHERE o.created >= ?1 AND o.created < ?2 GROUP BY json_extract(i.value,'$.id')`;
+
 const BACKUP = ["shop", "categories", "products", "users", "orders"];
 
 // ---- order alerts on the owner's devices (Web Push) ----

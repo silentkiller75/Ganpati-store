@@ -40,7 +40,9 @@ Later pushes to the branch you connected go live by themselves. They never overw
 - **App**: customers can install the store from **Account** or the bottom of the store page. It updates by itself.
 - **Udhaar limit**: set the most a customer may owe under **Customers**. It counts udhaar orders on this site that aren't ticked **Paid**, not what is already in Khatabook.
 - **Blocking**: tick **Blocked** under **Customers**. They can still log in and see their orders, but can't order or change one.
-- **Orders for Excel**: **Sales report**, choose the period, then **Download for Excel**.
+- **Finding orders**: under **Orders**, search by order number, name or phone, and choose the day, the time of day or the payment.
+- **Sales report**: shows what sells most today, in the last 7 days and in the last 30 days, then your sales for any days you choose. Tap a bar to see only that day. **Download for Excel** saves the orders you are looking at.
+- **Who has the app**: **Customers** shows "Has the app" once someone opens the installed app and is logged in. **Send app link** writes a WhatsApp message to the others.
 - **Backup**: **Shop details**, then **Download backup**. The file holds customer details, so keep it private and out of GitHub.
   To put one back: `npx wrangler d1 execute DB --remote --file=backup.sql`. This replaces everything in the database with what is in the file. If it can't find `DB`, use the database's name from Cloudflare.
   Customers' PINs work again only with the same `APP_SECRET`.
@@ -55,4 +57,6 @@ Needs Node 22. Copy `.dev.vars.example` to `.dev.vars`, then `npm install` and `
 - `src/worker.js` server and database, `src/seed.js` starting catalogue (used once)
 - `public/` the store; `admin.js` is the admin panel, `qr.js` is the [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) library (MIT), `art.js` draws products that have no photo
 - `npm test` checks the server on a throwaway database. GitHub also runs it on every push (`.github/workflows/test.yml`); a failed run does not stop a release
+- The Sales report is made with React, in `src/report.jsx`. After changing it, run `npm run build`, which writes `public/report.js`. Only admin loads that file, so the store stays quick on phones.
+- The store offers its app 5 seconds after someone opens it, again after 3 days, then once a week. It stops once the app is installed. See `offerApp` in `public/app.js`.
 - `npm run demo` builds `demo/out`, a practice copy that runs entirely in the browser

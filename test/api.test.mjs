@@ -280,6 +280,21 @@ try {
     assert.ok((await admin.go("GET", "/api/admin/all")).backupAt > 1e9);
     assert.ok(!JSON.stringify((await guest.go("GET", "/api/shop")).shop).includes("backup"));
   });
+  await test("the app: marked only for the customer who opened it", async () => {
+    assert.equal((await guest.go("POST", "/api/app", {})).status, 401);
+    assert.equal((await b.go("GET", "/api/me")).user.app, false);
+    await b.go("POST", "/api/app", {});
+    const { user } = await b.go("GET", "/api/me"), { customers } = await admin.go("GET", "/api/admin/customers");
+    assert.equal(user.app, true);
+    assert.deepEqual(customers.filter((c) => c.app).map((c) => c.phone), [user.phone]);
+  });
+  await test("buy again: only the customer's own products, most bought first", async () => {
+    const { user } = await b.go("GET", "/api/me"), mine = (await b.go("GET", "/api/orders")).orders.filter((o) => o.status !== "cancelled").slice(0, 10);
+    const times = (id) => mine.filter((o) => o.items.some((i) => i.id === id)).length;
+    assert.ok(user.again.length > 1 && user.again.length <= 12);
+    assert.deepEqual(user.again.map(times), user.again.map(times).sort((x, y) => y - x));
+    assert.ok(user.again.every((id) => times(id) > 0));
+  });
   await test("editing a price leaves the stock count alone", async () => {
     const p = (await admin.go("GET", "/api/admin/all")).products[6];
     await admin.go("PUT", "/api/admin/products/" + p.id, { ...p, stock: 9 });
@@ -290,16 +305,33 @@ try {
   });
   await test("sales report adds up and leaves out cancelled orders", async () => {
     const live = (await admin.go("GET", "/api/admin/orders")).orders.filter((o) => o.status !== "cancelled");
-    for (const period of ["today", "week", "month"]) {
-      const r = await admin.go("GET", "/api/admin/report?period=" + period), want = live.reduce((s, o) => s + o.total, 0);
-      for (const list of [r.days, r.pays, r.top]) assert.equal(Math.round(list.reduce((s, x) => s + x.sales, 0)), Math.round(want));
+    const day = Math.floor((Date.now() / 1000 + 19800) / 86400);
+    for (const from of [day, day - 6, day - 365]) {
+      const r = await admin.go("GET", `/api/admin/report?from=${from}&to=${day + 1}`), want = live.reduce((s, o) => s + o.total, 0);
+      for (const list of [r.days, r.hours, r.pays, r.top]) assert.equal(Math.round(list.reduce((s, x) => s + x.sales, 0)), Math.round(want));
       assert.equal(r.days.reduce((s, x) => s + x.orders, 0), live.length);
       assert.ok(r.cancelled >= 1);
+      assert.equal(r.before.orders, 0);
     }
+    for (const bad of [`from=${day}&to=${day}`, `from=${day - 366}&to=${day + 1}`, "from=x&to=y", `from=1.5&to=${day}`]) assert.equal((await admin.go("GET", "/api/admin/report?" + bad)).status, 400, bad);
+    // Filters: payments and order times each split the whole into parts that add up again.
+    const get = (q) => admin.go("GET", `/api/admin/report?from=${day}&to=${day + 1}&` + q), sum = (r) => r.days.reduce((s, x) => s + x.orders, 0);
+    for (const [k, list] of [["pay", ["cod", "upi", "khata"]], ["time", ["morning", "afternoon", "evening", "night"]]]) {
+      const parts = await Promise.all(list.map((v) => get(`${k}=${v}`)));
+      assert.equal(parts.reduce((s, r) => s + sum(r), 0), live.length, k);
+      const lists = await Promise.all(list.map((v) => admin.go("GET", `/api/admin/orders?${k}=${v}`)));
+      assert.deepEqual(lists.map((l) => l.orders.filter((o) => o.status !== "cancelled").length), parts.map(sum));
+      for (const l of lists) { assert.equal(l.found.n, l.orders.length); assert.equal(l.found.cancelled, l.orders.filter((o) => o.status === "cancelled").length); }
+    }
+    for (const v of ["constructor", "x' OR 1=1 --"]) assert.equal(sum(await get("time=" + encodeURIComponent(v) + "&pay=" + encodeURIComponent(v))), live.length);
+    const most = await admin.go("GET", "/api/admin/most"), byQty = (await get("")).top.map((x) => x.qty).sort((x, y) => y - x);
+    for (const k of ["today", "week", "month"]) assert.deepEqual(most[k].map((x) => x.qty), byQty.slice(0, 3));
+    const { today } = await admin.go("GET", "/api/admin/orders");
+    assert.equal(today.n, live.length);
     assert.equal((await admin.go("GET", "/api/admin/latest")).no, live[0].no);
   });
   await test("new admin pages are closed to customers", async () => {
-    for (const [m, p] of [["GET", "report?period=today"], ["GET", "latest"], ["GET", "customers"], ["PUT", "customers/x"], ["PUT", "open"], ["PUT", "edits"], ["GET", "backup"], ["GET", "backup?table=users"], ["PUT", "backup"], ["GET", "push"], ["PUT", "push"]])
+    for (const [m, p] of [["GET", "report"], ["GET", "most"], ["GET", "latest"], ["GET", "customers"], ["PUT", "customers/x"], ["PUT", "open"], ["PUT", "edits"], ["GET", "backup"], ["GET", "backup?table=users"], ["PUT", "backup"], ["GET", "push"], ["PUT", "push"]])
       assert.equal((await a.go(m, "/api/admin/" + p, m === "GET" ? undefined : {})).status, 401, p);
   });
   await test("PIN guessing is locked after 5 tries, even with the right PIN", async () => {

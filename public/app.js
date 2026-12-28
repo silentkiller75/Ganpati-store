@@ -1,5 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const KEY = "ganpati-cart-2";
+const calm = matchMedia("(prefers-reduced-motion: reduce)");
 let DB = { shop: {}, categories: [], products: [] }, byId = new Map(), user = null, justPlaced = null, afterLogin = "", upi = "", orders = [], cartNews = "", editing = null, moreOrders = false, sent = null;
 
 // Every request to our server goes through here. Errors come back as readable messages.
@@ -15,7 +16,7 @@ async function api(method, path, body) {
 
 const rupees = (n) => "₹" + n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
 const things = (n) => `${n} ${n === 1 ? "item" : "items"}`;
-const when = (t) => new Date(t * 1000).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+const when = (t) => new Date(t * 1000).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
 const inCat = (id) => DB.products.filter((p) => p.cat === id);
 
 // cart: product id -> quantity. wanted: out-of-stock products the customer asked for.
@@ -80,22 +81,50 @@ const control = (p) => {
 };
 const STOCK = { in: ["ok", "Available"], low: ["low", "Only a few left"], out: ["low", "Out of stock"] };
 const price = (p) => `${rupees(p.price)}${p.mrp > p.price ? ` <s><span class="sr">MRP </span>${rupees(p.mrp)}</s>` : ""}`;
-const card = (p) => `<li class="card${p.stock === "out" ? " out" : ""}">${p.mrp > p.price ? `<span class="off">${rupees(p.mrp - p.price)} off</span>` : ""}<div class="pic">${productArt(p)}</div>
+const card = (p) => `<li class="card${p.stock === "out" ? " out" : ""}" data-card="p-${p.id}">${p.mrp > p.price ? `<span class="off">${rupees(p.mrp - p.price)} off</span>` : ""}<div class="pic">${productArt(p)}</div>
     <h3>${esc(p.name)}</h3><p class="hi" lang="hi">${esc(p.hi)}</p><p class="size">${esc(p.size)}</p>
     <p class="price">${price(p)}</p><p class="${STOCK[p.stock][0]}">${STOCK[p.stock][1]}</p><div class="ctl" data-ctl="${p.id}">${control(p)}</div></li>`;
 const grid = (list) => `<ul class="cards">${list.map(card).join("")}</ul>`;
+// Sorting and filters above a list of products. They start fresh on every page.
+let sift = { sort: "", offer: false, stock: false }, listed = [];
+const SORTS = { "": "Shop order", low: "Price: low to high", high: "Price: high to low", off: "Biggest saving" };
+const sifted = () => {
+  const by = { low: (a, b) => a.price - b.price, high: (a, b) => b.price - a.price, off: (a, b) => b.mrp - b.price - (a.mrp - a.price) }[sift.sort];
+  const list = listed.filter((p) => (!sift.offer || p.mrp > p.price) && (!sift.stock || p.stock !== "out"));
+  return by ? list.sort(by) : list;
+};
+const found = () => { const list = sifted(); return `<p class="sub" role="status">${list.length ? things(list.length) : "Nothing matches these choices."}</p>${grid(list)}`; };
+const chip = (k, words) => `<button type="button" class="chip" data-act="sift" data-k="${k}" aria-pressed="${sift[k]}">${words}</button>`;
+const products = (list) => {
+  listed = list;
+  // A filter that would keep everything, or nothing, isn't offered.
+  const some = (fn) => list.some(fn) && !list.every(fn), chips = (some((p) => p.mrp > p.price) ? chip("offer", "On offer") : "") + (some((p) => p.stock !== "out") ? chip("stock", "In stock") : "");
+  return `${list.length < 4 ? "" : `<div class="sift"><label><span class="sr">Sort by</span><select id="sort">${Object.entries(SORTS).map(([k, v]) => `<option value="${k}" ${k === sift.sort ? "selected" : ""}>${v}</option>`).join("")}</select></label>${chips}</div>`}<div id="found">${found()}</div>`;
+};
+// The cards slide to their new places where the browser can do that. Long lists on slow phones just change.
+function resift() {
+  const draw = () => { $("found").innerHTML = found(); }, name = () => { for (const c of $("found").querySelectorAll("[data-card]")) c.style.viewTransitionName = c.dataset.card; };
+  if (!document.startViewTransition || calm.matches || listed.length > 30) return draw();
+  name();
+  document.startViewTransition(() => { draw(); name(); }).finished.finally(() => { for (const c of document.querySelectorAll("[data-card]")) c.style.viewTransitionName = ""; });
+}
 const back = `<a class="back" href="#store"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>All categories</a>`;
 
-const home = () => `<h1>Shop by category</h1><ul class="cats">${DB.categories.filter((c) => inCat(c.id).length).map((c) =>
+// What this customer buys most often. The server works it out from their own orders.
+const usual = () => {
+  const list = (user?.again || []).map((id) => byId.get(id)).filter((p) => p && p.stock !== "out");
+  return list.length ? `<section class="usual"><h2>Buy again</h2><ul class="cards row" tabindex="0" aria-label="Buy again">${list.map(card).join("")}</ul></section>` : "";
+};
+const home = () => `${usual()}<h1>Shop by category</h1><ul class="cats">${DB.categories.filter((c) => inCat(c.id).length).map((c) =>
   `<li><a href="#${c.id}"><span class="tile" style="background:${esc(c.tint)}">${categoryArt(c, inCat(c.id))}</span>${esc(c.name)}</a></li>`).join("")}</ul>${installPanel()}`;
-const category = (c) => `${back}<h1>${esc(c.name)}</h1><p class="sub">${things(inCat(c.id).length)}</p>${grid(inCat(c.id))}`;
+const category = (c) => `${back}<h1>${esc(c.name)}</h1>${products(inCat(c.id))}`;
 const results = (q) => {
   const words = q.toLowerCase().split(/\s+/), catName = Object.fromEntries(DB.categories.map((c) => [c.id, c.name]));
-  const found = DB.products.filter((p) => {
+  const hits = DB.products.filter((p) => {
     const hay = `${p.name} ${p.hi} ${catName[p.cat]} ${p.art?.[3] || ""}`.toLowerCase();
     return words.every((w) => hay.includes(w));
   });
-  return `<h1>Results for “${esc(q)}”</h1><p class="sub">${found.length ? things(found.length) : "Nothing matches. Try another word, or write what you need in the cart note."}</p>${grid(found)}`;
+  return `<h1>Results for “${esc(q)}”</h1>${hits.length ? products(hits) : `<p class="sub">Nothing matches. Try another word, or write what you need in the cart note.</p>`}`;
 };
 
 // ---- cart and orders ----
@@ -140,7 +169,7 @@ const cartPage = () => {
     ${editing ? keep : `<p class="links"><button type="button" data-act="clear">Empty cart</button></p>`}</aside></div>`;
 };
 const STATUS = { new: "Placed", done: "Paid", cancelled: "Cancelled" };
-const clock = (t) => new Date(t).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+const clock = (t) => new Date(t).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
 const orderCard = (o) => `<li class="order"><div class="order-top"><h2>Order ${o.no}</h2><span class="status ${o.status}">${STATUS[o.status]}</span></div><p class="sub">${when(o.created)}</p>
   <ul>${o.items.map((i) => `<li><span>${esc(i.name)} <span class="size">${esc(i.size)} × ${i.qty}</span></span><b>${rupees(i.price * i.qty)}</b></li>`).join("")}</ul>
   ${o.note ? `<p class="size">${esc(o.note)}</p>` : ""}<p class="total"><span>Total</span><b>${rupees(o.total)}</b></p>${deliveryLine(o)}${howLines(o)}
@@ -171,7 +200,7 @@ async function ordersPage() {
 // ---- account ----
 let mode = "signup";
 const needLogin = (next) => { afterLogin = next; return loginPage(); };
-const privacy = `<details class="privacy"><summary>What the shop keeps about you</summary><p>Your name, mobile number, delivery address and orders. The shop uses them to deliver your orders and keep its accounts. Other customers can't see them. Your PIN is stored scrambled, so the shop can't read it. To correct something, or to ask about your details, message the shop.</p></details>`;
+const privacy = `<details class="privacy"><summary>What the shop keeps about you</summary><p>Your name, mobile number, delivery address and orders. The shop uses them to deliver your orders and keep its accounts, and to show you what you buy often. It also sees whether you have the app. Other customers can't see them. Your PIN is stored scrambled, so the shop can't read it. To correct something, or to ask about your details, message the shop.</p></details>`;
 const loginPage = () => `<form class="panel" id="login"><h1>${mode === "signup" ? "Create your account" : "Log in"}</h1>
   <div class="tabs"><button type="button" data-act="mode" data-mode="signup" aria-pressed="${mode === "signup"}">I'm new</button><button type="button" data-act="mode" data-mode="login" aria-pressed="${mode === "login"}">I have an account</button></div>
   ${mode === "signup" ? `<label for="f-name">Name</label><input id="f-name" name="name" autocomplete="name" maxlength="60" required>` : ""}
@@ -182,12 +211,37 @@ const loginPage = () => `<form class="panel" id="login"><h1>${mode === "signup" 
 // ---- install as an app: the browser offers it, we only show the button ----
 let installer = null;
 const installed = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone;
-const isApple = /iPhone|iPad/.test(navigator.userAgent);
+const isApple = /iPhone|iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 const installPanel = () => installed() || !document.querySelector("link[rel=manifest]") || !(installer || isApple) ? "" : `<div class="panel" id="install"><h2>Install the app</h2>${installer
   ? `<p>Puts Ganpati Store on your home screen. It's free and takes almost no space.</p><button type="button" class="go" data-act="install">Install</button>`
   : `<p>In Safari, tap the Share button, then <b>Add to Home Screen</b>.</p>`}</div>`;
 addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installer = e; if (["", "#store", "#account"].includes(location.hash) && !$("search").value && !$("view").contains(document.activeElement)) render(); });
-addEventListener("appinstalled", () => { installer = null; $("install")?.remove(); });
+addEventListener("appinstalled", () => { installer = null; $("install")?.remove(); closeOffer({ have: true }); });
+// ---- the "get the app" pop-up: for everyone who doesn't have the app, new or old ----
+// Chrome offers its installer only while the app is not installed. iPhones can't tell us, so there the
+// customer's account remembers it, and "I have it" stops the question.
+const OFFER = "ganpati-app", DAY = 864e5;
+const offered = () => { try { return JSON.parse(localStorage.getItem(OFFER)) || {}; } catch { return {}; } };
+const closeOffer = (x) => { $("getapp").hidden = true; try { localStorage.setItem(OFFER, JSON.stringify({ ...offered(), ...x })); } catch {} };
+const inOtherApp = /FBAN|FBAV|Instagram/.test(navigator.userAgent); // these can't add to the home screen
+function offerApp() {
+  const o = offered(), page = location.hash.slice(1), calmPage = !["cart", "account", "admin"].includes(page) && !justPlaced && !$("pay").open && !document.activeElement?.matches("input, textarea, select");
+  if (installed() || !document.querySelector("link[rel=manifest]") || !$("getapp").hidden || !calmPage || document.hidden || Date.now() < (o.next || 0)) return;
+  if (!installer && !(isApple && !inOtherApp && !o.have && !user?.app)) return;
+  $("getapp").innerHTML = `<img src="icons/192.png" width="56" height="56" alt=""><div><h2>Get the Ganpati Store app</h2><p>${installer ? "Opens in one tap. Free, and takes almost no space." : "Tap the Share button, then <b>Add to Home Screen</b>. It's free."}</p></div>
+    <div class="offer-end">${installer ? `<button type="button" class="go" data-offer="install">Install</button>` : `<button type="button" class="go plain" data-offer="have">I have it</button>`}<button type="button" class="go plain" data-offer="later">Not now</button></div>`;
+  $("getapp").hidden = false;
+  if (!calm.matches) $("getapp").animate([{ transform: "translateY(1.5rem)", opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 220, easing: "ease-out" });
+}
+$("getapp").addEventListener("click", async (e) => {
+  const act = e.target.closest("[data-offer]")?.dataset.offer, times = (offered().times || 0) + 1;
+  if (!act) return;
+  if (act === "have") return closeOffer({ have: true });
+  const p = installer;
+  closeOffer({ times, next: Date.now() + (times > 1 ? 7 : 3) * DAY }); // asks again after 3 days, then once a week
+  if (act === "install" && p) { installer = null; await p.prompt(); $("install")?.remove(); }
+});
+setTimeout(() => { offerApp(); setInterval(offerApp, 10000); }, 5000);
 const accountPage = () => !user ? loginPage() + installPanel() : `<div class="panel"><h1>${esc(user.name)}</h1><p class="sub">+91 ${user.phone}</p>
   <p class="links"><a href="#orders">Your orders</a><button type="button" data-act="logout">Log out</button></p></div>
   ${user.khata ? `<div class="panel"><h2>Udhaar</h2><p>You can choose Udhaar when you order. The shop keeps your account in Khatabook.</p>${user.khataLink ? `<p class="links"><a href="${esc(user.khataLink)}" target="_blank" rel="noopener">See your Khatabook account</a></p>` : ""}</div>` : ""}
@@ -224,9 +278,12 @@ async function render() {
   badge();
 }
 function badge() {
-  const n = count();
+  const n = count(), page = location.hash.slice(1), bar = $("cartbar");
+  if (n > Number($("badge").textContent) && !calm.matches) $("badge").animate([{ transform: "scale(1)" }, { transform: "scale(1.45)" }, { transform: "scale(1)" }], { duration: 260, easing: "ease-out" });
   $("badge").hidden = !n;
   $("badge").textContent = n;
+  bar.hidden = !n || (["cart", "orders", "account", "admin"].includes(page) && !$("search").value.trim());
+  bar.firstElementChild.textContent = `${things(n)}, ${rupees(n ? total() : 0)}`;
 }
 function openAdmin() {
   document.title = "Admin | Ganpati Store";
@@ -249,6 +306,7 @@ const sure = (b, words) => {
 
 const actions = {
   retry: () => location.reload(),
+  sift: (b) => { const k = b.dataset.k; sift[k] = !sift[k]; b.setAttribute("aria-pressed", sift[k]); resift(); },
   login: () => { afterLogin = "cart"; goTo("account"); },
   mode: (b) => { mode = b.dataset.mode; const phone = $("f-phone").value; $("view").innerHTML = notices() + loginPage(); $("f-phone").value = phone; $("view").querySelector(`[data-mode=${mode}]`).focus(); },
   clear: (b) => { if (sure(b, "Tap again to empty")) { emptyCart(); render(); $("view").focus(); } },
@@ -266,6 +324,7 @@ const actions = {
       if (editing) stopEdit(); else emptyCart();
       badge();
       loadShop().catch(() => {});
+      api("GET", "/me").then((r) => { user = r.user || user; }).catch(() => {}); // "Buy again" now knows this order too
       goTo("orders");
     } catch (e) {
       if (e.status === 401) { user = null; showUser(); render(); } else {
@@ -308,6 +367,7 @@ const actions = {
   async logout() { await api("POST", "/logout", {}); signedOut(); },
 };
 function signedOut() { user = null; editing = null; justPlaced = null; sent = null; mode = "login"; deliver = true; address = ""; pay = "cod"; upi = ""; orders = []; emptyCart(); showUser(); goTo("store"); }
+const markApp = () => { if (installed() && user && !user.app) api("POST", "/app", {}).then(() => { if (user) user.app = true; }).catch(() => {}); };
 const useAddress = () => { if (!address && user?.address) { address = user.address; save(); } };
 
 $("view").addEventListener("click", async (e) => {
@@ -331,6 +391,7 @@ $("view").addEventListener("click", async (e) => {
 });
 $("view").addEventListener("input", (e) => { if (["note", "address"].includes(e.target.id)) { e.target.id === "note" ? (note = e.target.value) : (address = e.target.value); save(); if ($("guest")) $("guest").href = waLink(cartOrder()); } });
 $("view").addEventListener("change", async (e) => {
+  if (e.target.id === "sort") { sift.sort = e.target.value; return resift(); }
   const { name, value } = e.target;
   if (e.target.type !== "radio" || !["deliver", "pay"].includes(name)) return;
   name === "pay" ? (pay = value) : (deliver = value === "yes");
@@ -358,7 +419,7 @@ $("view").addEventListener("submit", async (e) => {
       problem.textContent = ""; b.textContent = "Saved";
     } else {
       user = (await api("POST", mode === "signup" ? "/signup" : "/login", data)).user;
-      mode = "login"; showUser(); useAddress();
+      mode = "login"; showUser(); useAddress(); markApp();
       const next = afterLogin || "store";
       afterLogin = "";
       goTo(next);
@@ -371,11 +432,12 @@ $("view").addEventListener("submit", async (e) => {
 });
 let typed;
 $("search").addEventListener("input", () => { clearTimeout(typed); typed = setTimeout(render, 150); });
-const calm = matchMedia("(prefers-reduced-motion: reduce)");
 const go = async () => {
   clearTimeout(typed);
+  sift = { sort: "", offer: false, stock: false };
   $("search").value = ""; if (location.hash !== "#orders") justPlaced = null;
   scrollTo(0, 0);
+  if (["#cart", "#account", "#admin"].includes(location.hash) || justPlaced) $("getapp").hidden = true;
   if (location.hash === "#orders" && user) $("view").innerHTML = notices() + skeleton("orders");
   await render();
   if (!calm.matches && !document.body.classList.contains("is-admin")) $("view").animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], { duration: 180, easing: "ease-out" });
@@ -397,6 +459,7 @@ if (location.hash !== "#admin") $("view").innerHTML = skeleton(location.hash.sli
     if (user) mode = "login";
     useAddress();
     showUser();
+    markApp();
     await render();
   } catch (e) {
     if (location.hash === "#admin") return render();
