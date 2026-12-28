@@ -6,7 +6,8 @@ const DAY = 86400;
 const CUSTOMER_DAYS = 60, ADMIN_DAYS = 7;
 // Shown after the total on every order. The owner can change it in Shop details.
 const DELIVERY = "Delivery charge of ₹4 to ₹5 will be added after the order.";
-const STATUSES = ["new", "packed", "done", "cancelled"];
+const STATUSES = ["new", "packed", "sent", "done", "cancelled"];
+const IST = 19800; // reports use Indian days
 
 const TABLES = [
   `CREATE TABLE IF NOT EXISTS shop (key TEXT PRIMARY KEY, value TEXT NOT NULL)`,
@@ -23,6 +24,19 @@ const TABLES = [
     items TEXT NOT NULL, total REAL NOT NULL, note TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'new', created INTEGER NOT NULL)`,
   `CREATE INDEX IF NOT EXISTS orders_user ON orders (user_id, no)`,
   `CREATE TABLE IF NOT EXISTS attempts (key TEXT PRIMARY KEY, n INTEGER NOT NULL, until INTEGER NOT NULL)`,
+];
+
+// Changes made after the first version went live. Each is added once; data already there is kept.
+const SCHEMA = "2";
+const UPGRADES = [
+  `ALTER TABLE users ADD COLUMN address TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE users ADD COLUMN khata INTEGER NOT NULL DEFAULT 0`, // 1 = may buy on udhaar
+  `ALTER TABLE users ADD COLUMN khata_link TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE orders ADD COLUMN address TEXT`, // NULL = order from before addresses, '' = customer collects
+  `ALTER TABLE orders ADD COLUMN pay TEXT NOT NULL DEFAULT 'cod'`,
+  `ALTER TABLE orders ADD COLUMN paid INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE orders ADD COLUMN noted INTEGER NOT NULL DEFAULT 0`, // 1 = written in Khatabook
+  `CREATE INDEX IF NOT EXISTS orders_created ON orders (created)`,
 ];
 
 class Fail extends Error {
@@ -69,6 +83,12 @@ const imageRef = (v) => {
   if (!/^[0-9a-f]{24}$/.test(v)) throw new Fail(400, "That picture is not valid.");
   return v;
 };
+const addressOf = (v, needed) => {
+  const s = text(v, 300, "Address");
+  if (needed && !s) throw new Fail(400, "Add your delivery address.");
+  if (s && s.length < 8) throw new Fail(400, "Write the full delivery address.");
+  return s;
+};
 const productOf = (b) => {
   const mrp = Math.round(Number(b.mrp) * 100) / 100, price = Math.round(Number(b.price) * 100) / 100;
   if (!(mrp > 0 && mrp < 1e6)) throw new Fail(400, "Enter the MRP.");
@@ -110,9 +130,10 @@ async function startSession(env, kind, userId, tag = "") {
 async function userOf(req, env) {
   const token = readCookie(req, "user");
   if (!token) return null;
-  return env.DB.prepare(`SELECT u.id, u.name, u.phone FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.expires > ?`)
+  return env.DB.prepare(`SELECT u.id, u.name, u.phone, u.address, u.khata, u.khata_link FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.expires > ?`)
     .bind(await sha(token), now()).first();
 }
+const userOut = (u) => ({ name: u.name, phone: u.phone, address: u.address || "", khata: !!u.khata, khataLink: u.khata ? u.khata_link : "" });
 async function needUser(req, env) {
   const u = await userOf(req, env);
   if (!u) throw new Fail(401, "Please log in.");
@@ -133,7 +154,14 @@ const needSecrets = (env) => {
 // ---- first run ----
 let ready;
 async function setup(db) {
+  const version = await db.prepare(`SELECT value FROM shop WHERE key = 'schema'`).first().catch((e) => { if (/no such table/i.test(e.message)) return null; throw e; });
+  if (version?.value === SCHEMA) return;
   await db.batch(TABLES.map((t) => db.prepare(t)));
+  for (const u of UPGRADES) await db.prepare(u).run().catch((e) => { if (!/duplicate column/i.test(e.message)) throw e; });
+  await seed(db);
+  await db.prepare(`INSERT INTO shop (key, value) VALUES ('schema', ?1) ON CONFLICT (key) DO UPDATE SET value = ?1`).bind(SCHEMA).run();
+}
+async function seed(db) {
   const seeded = await db.prepare(`SELECT 1 FROM shop WHERE key = 'seeded'`).first();
   if (seeded) return;
   await db.batch([
@@ -150,12 +178,12 @@ let cached = { at: 0 };
 async function catalogue(db, fresh) {
   if (!fresh && Date.now() - cached.at < 10000) return cached.data;
   const [shop, cats, prods] = await db.batch([
-    db.prepare(`SELECT key, value FROM shop WHERE key IN ('address','hours','phone','whatsapp','delivery')`),
+    db.prepare(`SELECT key, value FROM shop WHERE key IN ('address','hours','phone','whatsapp','delivery','upi','closed','closed_note')`),
     db.prepare(`SELECT id, name, tint, image FROM categories ORDER BY pos`),
     db.prepare(`SELECT id, cat, name, hi, size, mrp, price, stock, image, art, checked FROM products ORDER BY pos`),
   ]);
   const data = {
-    shop: { address: "", hours: "", phone: "", whatsapp: "", delivery: DELIVERY, ...Object.fromEntries(shop.results.map((r) => [r.key, r.value])) },
+    shop: { address: "", hours: "", phone: "", whatsapp: "", delivery: DELIVERY, upi: "", closed: "", closed_note: "", ...Object.fromEntries(shop.results.map((r) => [r.key, r.value])) },
     categories: cats.results,
     products: prods.results.map((p) => ({ ...p, art: p.art ? JSON.parse(p.art) : null })),
   };
@@ -163,7 +191,8 @@ async function catalogue(db, fresh) {
   return data;
 }
 // Shoppers see "a few left", not the exact count.
-const forShoppers = (d) => ({ ...d, products: d.products.map(({ checked, stock, ...p }) => ({ ...p, stock: stock === null || stock > 5 ? "in" : stock > 0 ? "low" : "out", max: stock === null ? 50 : Math.min(stock, 50) })),
+// The UPI ID is given only to customers who have placed an order.
+const forShoppers = (d) => ({ ...d, shop: { ...d.shop, upi: !!d.shop.upi, closed: !!d.shop.closed }, products: d.products.map(({ checked, stock, ...p }) => ({ ...p, stock: stock === null || stock > 5 ? "in" : stock > 0 ? "low" : "out", max: stock === null ? 50 : Math.min(stock, 50) })),
   pricesChecked: d.products.every((p) => p.checked) });
 
 const orderOut = (o) => ({ ...o, items: JSON.parse(o.items) });
@@ -174,7 +203,7 @@ const routes = {
   "GET /api/shop": async ({ env }) => reply(forShoppers(await catalogue(env.DB))),
   "GET /api/me": async ({ req, env }) => {
     const u = await userOf(req, env);
-    return reply({ user: u && { name: u.name, phone: u.phone } });
+    return reply({ user: u && userOut(u) });
   },
 
   // ---- customers ----
@@ -187,7 +216,7 @@ const routes = {
     const r = await env.DB.prepare(`INSERT OR IGNORE INTO users (id, phone, name, salt, pin, created) VALUES (?, ?, ?, ?, ?, ?)`)
       .bind(id, phone, name, salt, await hmac(env.APP_SECRET, salt + pin), now()).run();
     if (!r.meta.changes) throw new Fail(409, "This number already has an account. Log in instead.");
-    return reply({ user: { name, phone } }, 200, await startSession(env, "user", id));
+    return reply({ user: userOut({ name, phone }) }, 200, await startSession(env, "user", id));
   },
   "POST /api/login": async ({ env, body, ip }) => {
     needSecrets(env);
@@ -199,12 +228,17 @@ const routes = {
     const hash = await hmac(env.APP_SECRET, (u ? u.salt : "none") + pin);
     if (!u || !same(hash, u.pin)) throw new Fail(401, "The phone number or PIN is wrong.");
     await env.DB.prepare(`DELETE FROM attempts WHERE key IN (?, ?)`).bind(`login:${phone}:${ip}`, "login:" + phone).run();
-    return reply({ user: { name: u.name, phone } }, 200, await startSession(env, "user", u.id));
+    return reply({ user: userOut(u) }, 200, await startSession(env, "user", u.id));
   },
   "POST /api/logout": async ({ req, env }) => {
     const token = readCookie(req, "user");
     if (token) await env.DB.prepare(`DELETE FROM sessions WHERE id = ?`).bind(await sha(token)).run();
     return reply({ ok: true }, 200, { "set-cookie": cookie("user", "", 0) });
+  },
+  "PUT /api/me": async ({ req, env, body }) => {
+    const u = await needUser(req, env), name = text(body.name, 60, "Name", true), address = addressOf(body.address);
+    await env.DB.prepare(`UPDATE users SET name = ?, address = ? WHERE id = ?`).bind(name, address, u.id).run();
+    return reply({ user: userOut({ ...u, name, address }) });
   },
   "POST /api/pin": async ({ req, env, body }) => {
     const u = await needUser(req, env), old = pinOf(body.old), pin = pinOf(body.pin);
@@ -223,7 +257,7 @@ const routes = {
   "DELETE /api/me": async ({ req, env }) => {
     const u = await needUser(req, env);
     await env.DB.batch([
-      env.DB.prepare(`UPDATE orders SET user_id = '', name = 'Deleted account', phone = '', note = '' WHERE user_id = ?`).bind(u.id),
+      env.DB.prepare(`UPDATE orders SET user_id = '', name = 'Deleted account', phone = '', note = '', address = NULL WHERE user_id = ?`).bind(u.id),
       env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?`).bind(u.id),
       env.DB.prepare(`DELETE FROM users WHERE id = ?`).bind(u.id),
     ]);
@@ -233,8 +267,8 @@ const routes = {
   // ---- orders: every query is tied to the logged-in customer's own id ----
   "GET /api/orders": async ({ req, env }) => {
     const u = await needUser(req, env);
-    const r = await env.DB.prepare(`SELECT no, items, total, note, status, created FROM orders WHERE user_id = ? ORDER BY no DESC LIMIT 50`).bind(u.id).all();
-    return reply({ orders: r.results.map(orderOut) });
+    const r = await env.DB.prepare(`SELECT no, items, total, note, status, address, pay, paid, created FROM orders WHERE user_id = ? ORDER BY no DESC LIMIT 50`).bind(u.id).all();
+    return reply({ orders: r.results.map(orderOut), upi: r.results.length ? (await catalogue(env.DB)).shop.upi : "" });
   },
   "POST /api/orders": async ({ req, env, body }) => {
     const u = await needUser(req, env);
@@ -245,7 +279,12 @@ const routes = {
       want.set(String(i.id), i.qty);
     }
     // Prices come from the database, never from the browser.
-    const { products } = await catalogue(env.DB, true);
+    const { products, shop } = await catalogue(env.DB, true);
+    if (shop.closed) throw new Fail(409, "The shop is closed right now. " + (shop.closed_note || "Please order later."));
+    const address = body.deliver === false ? "" : addressOf(body.address, true), pay = body.pay;
+    if (!["cod", "upi", "khata"].includes(pay)) throw new Fail(400, "Choose how you will pay.");
+    if (pay === "upi" && !shop.upi) throw new Fail(400, "Paying in advance isn't available right now.");
+    if (pay === "khata" && !u.khata) throw new Fail(403, "Udhaar isn't switched on for your account. Please ask the shop.");
     const items = products.filter((p) => want.has(p.id)).map((p) => ({ id: p.id, name: p.name, size: p.size, price: p.price, qty: want.get(p.id) }));
     if (items.length !== want.size) throw new Fail(409, "Some items are no longer sold. Reload the page and check your cart.");
     if (!items.length && !note) throw new Fail(400, "Your cart is empty.");
@@ -258,14 +297,15 @@ const routes = {
       res = await env.DB.batch([
         env.DB.prepare(`UPDATE products SET stock = stock - (SELECT json_extract(value,'$.qty') FROM json_each(?1) WHERE json_extract(value,'$.id') = products.id)
           WHERE stock IS NOT NULL AND id IN (SELECT json_extract(value,'$.id') FROM json_each(?1))`).bind(json),
-        env.DB.prepare(`INSERT INTO orders (user_id, name, phone, items, total, note, created) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING no`).bind(u.id, u.name, u.phone, json, total, note, created),
+        env.DB.prepare(`INSERT INTO orders (user_id, name, phone, items, total, note, created, address, pay) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING no`).bind(u.id, u.name, u.phone, json, total, note, created, address, pay),
+        env.DB.prepare(`UPDATE users SET address = ?1 WHERE id = ?2 AND ?1 <> ''`).bind(address, u.id),
       ]);
     } catch (e) {
       if (/CHECK/i.test(e.message)) throw new Fail(409, "Something in your cart just sold out. Reload the page and try again.");
       throw e;
     }
     cached.at = 0;
-    return reply({ order: { no: res[1].results[0].no, items, total, note, status: "new", created } });
+    return reply({ order: { no: res[1].results[0].no, items, total, note, status: "new", address, pay, paid: 0, created }, upi: pay === "upi" ? shop.upi : "" });
   },
   "POST /api/orders/:id/cancel": async ({ req, env, id }) => {
     const u = await needUser(req, env), no = Number(id);
@@ -300,8 +340,9 @@ const routes = {
   "PUT /api/admin/products/:id": async ({ env, body, id }) => {
     const p = productOf(body);
     await needCategory(env.DB, p.cat);
-    const r = await env.DB.prepare(`UPDATE products SET cat = ?, name = ?, hi = ?, size = ?, mrp = ?, price = ?, stock = ?, image = ?, checked = ? WHERE id = ?`)
-      .bind(p.cat, p.name, p.hi, p.size, p.mrp, p.price, p.stock, p.image, body.checked ? 1 : 0, id).run();
+    const r = await env.DB.prepare(`UPDATE products SET cat = ?, name = ?, hi = ?, size = ?, mrp = ?, price = ?, stock = CASE WHEN ? THEN ? ELSE stock END, image = ?, checked = ? WHERE id = ?`)
+      // Stock changes only when it was sent, so editing a price can't undo what orders have taken.
+      .bind(p.cat, p.name, p.hi, p.size, p.mrp, p.price, "stock" in body ? 1 : 0, p.stock, p.image, body.checked ? 1 : 0, id).run();
     if (!r.meta.changes) throw new Fail(404, "That product no longer exists.");
     await tidyImages(env.DB);
     return reply({ ok: true });
@@ -346,17 +387,60 @@ const routes = {
   "PUT /api/admin/shop": async ({ env, body }) => {
     const whatsapp = String(body.whatsapp ?? "").replace(/\D/g, "").replace(/^0?(?=\d{10}$)/, "91");
     if (whatsapp && !/^\d{11,15}$/.test(whatsapp)) throw new Fail(400, "Enter the full WhatsApp number.");
-    const v = { address: text(body.address, 300, "Address"), hours: text(body.hours, 120, "Hours"), phone: text(body.phone, 30, "Phone"), whatsapp, delivery: text(body.delivery, 200, "Delivery line") };
+    const upi = text(body.upi, 100, "UPI ID");
+    if (upi && !/^[\w.-]{2,}@[a-z][a-z0-9]+$/i.test(upi)) throw new Fail(400, "That UPI ID doesn't look right. It should be like name@bank.");
+    const v = { upi, address: text(body.address, 300, "Address"), hours: text(body.hours, 120, "Hours"), phone: text(body.phone, 30, "Phone"), whatsapp, delivery: text(body.delivery, 200, "Delivery line") };
     await env.DB.batch(Object.entries(v).map(([k, x]) => env.DB.prepare(`INSERT INTO shop (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = ?2`).bind(k, x)));
+    return reply({ ok: true });
+  },
+  "PUT /api/admin/open": async ({ env, body }) => {
+    const v = { closed: body.open ? "" : "1", closed_note: text(body.note, 120, "Message") };
+    await env.DB.batch(Object.entries(v).map(([k, x]) => env.DB.prepare(`INSERT INTO shop (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = ?2`).bind(k, x)));
+    return reply({ ok: true });
+  },
+  // Asked every few seconds by the admin page, so it reads a single row.
+  "GET /api/admin/latest": async ({ env }) => reply({ no: (await env.DB.prepare(`SELECT no FROM orders ORDER BY no DESC LIMIT 1`).first())?.no || 0 }),
+  "GET /api/admin/report": async ({ env, url }) => {
+    const day = Math.floor((now() + IST) / DAY), date = new Date((now() + IST) * 1000), y = date.getUTCFullYear(), m = date.getUTCMonth();
+    const month = (k) => Date.UTC(y, m + k, 1) / 1000 / DAY;
+    const span = { today: [day, day + 1], week: [day - 6, day + 1], month: [month(0), day + 1], last: [month(-1), month(0)] }[url.searchParams.get("period")];
+    if (!span) throw new Fail(400, "Unknown period.");
+    const range = span.map((d) => d * DAY - IST), live = `created >= ?1 AND created < ?2 AND status <> 'cancelled'`;
+    const [days, pays, top, gone] = await env.DB.batch([
+      env.DB.prepare(`SELECT CAST((created + ${IST}) / ${DAY} AS INTEGER) AS day, COUNT(*) AS orders, SUM(total) AS sales FROM orders WHERE ${live} GROUP BY 1`).bind(...range),
+      env.DB.prepare(`SELECT pay, COUNT(*) AS orders, SUM(total) AS sales FROM orders WHERE ${live} GROUP BY pay`).bind(...range),
+      env.DB.prepare(`SELECT json_extract(i.value,'$.name') AS name, json_extract(i.value,'$.size') AS size, SUM(json_extract(i.value,'$.qty')) AS qty, SUM(json_extract(i.value,'$.qty') * json_extract(i.value,'$.price')) AS sales
+        FROM orders, json_each(orders.items) i WHERE ${live} GROUP BY json_extract(i.value,'$.id') ORDER BY sales DESC LIMIT 10`).bind(...range),
+      env.DB.prepare(`SELECT COUNT(*) AS n FROM orders WHERE created >= ? AND created < ? AND status = 'cancelled'`).bind(...range),
+    ]);
+    return reply({ from: span[0], to: span[1], days: days.results, pays: pays.results, top: top.results, cancelled: gone.results[0].n });
+  },
+  "GET /api/admin/customers": async ({ env, url }) => {
+    const q = (url.searchParams.get("q") || "").trim().slice(0, 60);
+    const r = await env.DB.prepare(`SELECT id, name, phone, address, khata, khata_link, (SELECT COUNT(*) FROM orders WHERE user_id = users.id) AS orders FROM users
+      WHERE ?1 = '' OR instr(lower(name), lower(?1)) OR instr(phone, ?1) ORDER BY created DESC LIMIT 50`).bind(q).all();
+    return reply({ customers: r.results });
+  },
+  "PUT /api/admin/customers/:id": async ({ env, body, id }) => {
+    const link = text(body.khata_link, 500, "Link");
+    if (link && !(URL.canParse(link) && new URL(link).protocol === "https:")) throw new Fail(400, "Paste the full link, starting with https://");
+    const r = await env.DB.prepare(`UPDATE users SET khata = ?, khata_link = ? WHERE id = ?`).bind(body.khata ? 1 : 0, link, id).run();
+    if (!r.meta.changes) throw new Fail(404, "That customer no longer has an account.");
     return reply({ ok: true });
   },
   "GET /api/admin/orders": async ({ env, url }) => {
     const before = Number(url.searchParams.get("before")) || Number.MAX_SAFE_INTEGER;
-    const r = await env.DB.prepare(`SELECT no, name, phone, items, total, note, status, created FROM orders WHERE no < ? ORDER BY no DESC LIMIT 50`).bind(before).all();
+    const r = await env.DB.prepare(`SELECT o.no, o.name, o.phone, o.items, o.total, o.note, o.status, o.address, o.pay, o.paid, o.noted, o.created, COALESCE(u.khata_link, '') AS khata_link
+      FROM orders o LEFT JOIN users u ON u.id = o.user_id WHERE o.no < ? ORDER BY o.no DESC LIMIT 50`).bind(before).all();
     return reply({ orders: r.results.map(orderOut) });
   },
   "PUT /api/admin/orders/:id": async ({ env, body, id }) => {
     const no = Number(id);
+    for (const k of ["paid", "noted"]) if (k in body) {
+      const r = await env.DB.prepare(`UPDATE orders SET ${k} = ? WHERE no = ?`).bind(body[k] ? 1 : 0, no).run();
+      if (!r.meta.changes) throw new Fail(404, "Order not found.");
+      return reply({ ok: true });
+    }
     if (!STATUSES.includes(body.status)) throw new Fail(400, "Unknown status.");
     const o = await env.DB.prepare(`SELECT status FROM orders WHERE no = ?`).bind(no).first();
     if (!o) throw new Fail(404, "Order not found.");

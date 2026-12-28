@@ -14,7 +14,7 @@ It runs on Cloudflare's free plan, which includes the database.
    - `APP_SECRET`: 32 or more random characters. Keep a copy somewhere safe and never change it:
      every customer's PIN stops working if it changes.
 4. Your store is at `https://ganpati-store.<your-name>.workers.dev`. The admin panel is the same address with `#admin` at the end.
-5. In admin, open **Shop details** and add your WhatsApp number. Then go through **Products** and correct the prices.
+5. In admin, open **Shop details** and add your WhatsApp number, and your UPI ID if you want payment in advance. Then go through **Products** and correct the prices.
 
 Later pushes to the branch you connected go live by themselves. They never overwrite your products or orders.
 
@@ -22,8 +22,16 @@ Later pushes to the branch you connected go live by themselves. They never overw
 
 - **Customer login** is name, mobile number and a 6-digit PIN. The number is not checked by SMS, because SMS costs money.
   When an order arrives on WhatsApp, compare the sender's number with the one in the order.
-- **Forgotten PIN**: the customer messages you from their own number, and you make a new PIN under **Customer PIN**.
+- **Forgotten PIN**: the customer messages you from their own number, and you make a new PIN under **Customers**.
 - **Stock**: leave empty if you don't count it. Online orders lower the count, counter sales don't.
+- **Low stock** shows at the top of admin for counted products with 5 or fewer left.
+- **Closing the shop**: the button under **Orders** stops new orders and shows customers your message.
+- **New order sound**: turn it on under **Orders** each time you open admin, and keep that page open. It checks every 20 seconds.
+- **UPI in advance**: the customer gets a QR code with the amount. The site can't see your bank, so check your UPI app
+  and tick **Money received** yourself.
+- **Udhaar**: tick it for a customer under **Customers**. Khatabook has no way for other software to connect, so copy each
+  udhaar order into Khatabook yourself and tick **Written in Khatabook**.
+- **App**: customers can install the store from **Account** or the bottom of the store page. It updates by itself.
 - **Backup**: `npx wrangler d1 export DB --remote --output backup.sql`. The file holds customer details, so keep it private and out of GitHub.
 
 ## For developers
@@ -31,6 +39,6 @@ Later pushes to the branch you connected go live by themselves. They never overw
 Needs Node 22. Copy `.dev.vars.example` to `.dev.vars`, then `npm install` and `npm run dev`.
 
 - `src/worker.js` server and database, `src/seed.js` starting catalogue (used once)
-- `public/` the store; `admin.js` is the admin panel, `art.js` draws products that have no photo
+- `public/` the store; `admin.js` is the admin panel, `qr.js` is the [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) library (MIT), `art.js` draws products that have no photo
 - `npm test` checks the server on a throwaway database
 - `npm run demo` builds `demo/out`, a practice copy that runs entirely in the browser

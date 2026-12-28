@@ -2,7 +2,7 @@
 // The server checks the admin login on every request; nothing here is what keeps others out.
 {
   const view = $("view");
-  let data = null, tab = "orders", orders = [], picked = new Set(), find = "", inCategory = "", only = "", editing = null, timer;
+  let data = null, tab = "orders", orders = [], picked = new Set(), find = "", inCategory = "", only = "", editing = null, latest = null, people = [], period = "week";
   const cat = (id) => data.categories.find((c) => c.id === id)?.name || "";
   const percent = (p) => Math.round(((p.mrp - p.price) / p.mrp) * 100);
   const discounted = (mrp, off) => (off > 0 ? Math.min(mrp, Math.max(1, Math.round((mrp * (100 - off)) / 100))) : mrp);
@@ -14,7 +14,47 @@
       return false;
     }
   };
-  const reload = async () => { data = await api("GET", "/admin/all"); };
+  const reload = async () => { data = await api("GET", "/admin/all"); refill(); };
+  const FEW = 5; // the same number at which shoppers see "Only a few left"
+  const running = () => data.products.filter((p) => p.stock !== null && p.stock <= FEW);
+  // The low stock alert, at the top of every tab.
+  const refill = () => {
+    const box = $("a-refill"), list = running();
+    if (!box) return;
+    box.hidden = !list.length;
+    box.innerHTML = `<p><b>Low stock:</b> ${list.slice(0, 4).map((p) => `${esc(p.name)} (${p.stock || "finished"})`).join(", ")}${list.length > 4 ? ` and ${list.length - 4} more` : ""}</p><button type="button" class="btn" data-a="refill">Show ${list.length === 1 ? "it" : "them"}</button>`;
+  };
+
+  // ---- new order sound. Browsers only allow sound after a tap, so it starts from a button. ----
+  let audio = null, awake = null;
+  const soundOn = () => audio?.state === "running";
+  const ring = () => {
+    if (!soundOn()) return;
+    for (let i = 0; i < 6; i++) {
+      const t = audio.currentTime + 0.05 + i * 0.35 + (i > 2 ? 0.5 : 0), o = audio.createOscillator(), g = audio.createGain();
+      o.frequency.value = [880, 1109, 1319][i % 3];
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.6, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+      o.connect(g).connect(audio.destination); o.start(t); o.stop(t + 0.55);
+    }
+  };
+  // Keeps a phone's screen on while the sound is on, because a sleeping phone stops checking.
+  const stayAwake = async () => { try { awake = await navigator.wakeLock?.request("screen"); } catch {} };
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && soundOn()) stayAwake(); });
+  const check = async () => {
+    if (!data) return;
+    let no;
+    try { ({ no } = await api("GET", "/admin/latest")); } catch { return; } // the next check tries again
+    const isNew = latest !== null && no > latest;
+    latest = no;
+    if (!isNew) return;
+    ring();
+    if (location.hash !== "#admin") return;
+    message(`New order: ${no}`);
+    await run(reload);
+    if (data && tab === "orders" && !busy()) refreshOrders();
+  };
+  setInterval(check, 20000);
+  const busy = () => $("a-body")?.contains(document.activeElement) && document.activeElement.matches("input, select, textarea");
 
   const login = (error = "") => {
     view.innerHTML = `<form class="panel" id="admin-login"><h1>Shop admin</h1><label for="a-pass">Admin password</label><input id="a-pass" type="password" autocomplete="current-password" required>
@@ -24,13 +64,15 @@
     try { await reload(); } catch (e) { return login(e.status === 401 ? "" : e.message); }
     if (location.hash !== "#admin") return;
     frame();
+    check();
   };
 
-  const TABS = { orders: "Orders", products: "Products", categories: "Categories", shop: "Shop details", customers: "Customer PIN" };
+  const TABS = { orders: "Orders", products: "Products", report: "Sales report", categories: "Categories", shop: "Shop details", customers: "Customers" };
   const frame = () => {
     view.innerHTML = `<div class="a-top"><h1>Shop admin</h1><p class="links"><a href="#store">View store</a><button type="button" data-a="logout">Log out</button></p></div>
-      <div class="a-tabs" role="group" aria-label="Sections">${Object.entries(TABS).map(([k, v]) => `<button type="button" data-a="tab" data-v="${k}" aria-pressed="${tab === k}">${v}</button>`).join("")}</div>
+      <div class="a-tabs" role="group" aria-label="Sections">${Object.entries(TABS).map(([k, v]) => `<button type="button" data-a="tab" data-v="${k}" aria-pressed="${tab === k}">${v}</button>`).join("")}</div><div class="notice a-refill" id="a-refill" hidden></div>
       <div id="a-body"></div><p id="toast" role="status"></p><dialog id="edit"></dialog>`;
+    refill();
     screens[tab]();
   };
   const body = (html) => { $("a-body").innerHTML = html; };
@@ -45,7 +87,7 @@
       body(`${todo ? `<p class="notice">${things(todo)} still ${todo === 1 ? "has" : "have"} a starting price. Correct it, or tick the product and choose “Price is right”. Shoppers see a “prices are being updated” line until all are done.</p>` : ""}
         <div class="a-tools"><input id="a-find" type="search" placeholder="Find a product" aria-label="Find a product" value="${esc(find)}">
           <select id="a-cat" aria-label="Category"><option value="">All categories</option>${data.categories.map((c) => `<option value="${c.id}" ${c.id === inCategory ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
-          <select id="a-only" aria-label="Show">${[["", "All products"], ["check", "Price to check"], ["out", "Out of stock"], ["low", "Few left"], ["off", "On discount"], ["photo", "No photo"]].map(([k, v]) => `<option value="${k}" ${k === only ? "selected" : ""}>${v}</option>`).join("")}</select>
+          <select id="a-only" aria-label="Show">${[["", "All products"], ["check", "Price to check"], ["out", "Out of stock"], ["low", "Low stock"], ["off", "On discount"], ["photo", "No photo"]].map(([k, v]) => `<option value="${k}" ${k === only ? "selected" : ""}>${v}</option>`).join("")}</select>
           <button type="button" class="btn main" data-a="new">Add product</button></div>
         <div class="a-bulk"><label><input type="checkbox" id="a-all"> Select all shown</label><span id="a-count"></span>
           <span class="a-off"><input id="a-off" type="number" min="0" max="90" inputmode="decimal" aria-label="Discount percent" placeholder="%"><button type="button" class="btn" data-a="bulk" data-v="discount">Set discount</button></span>
@@ -62,39 +104,103 @@
     },
     shop() {
       const s = data.shop, f = (k, l, t, h) => `<label for="s-${k}">${l}</label><input id="s-${k}" name="${k}" value="${esc(s[k])}" type="${t}" maxlength="300">${h ? `<p class="hint">${h}</p>` : ""}`;
-      body(`<form class="panel" id="shop-form">${f("whatsapp", "WhatsApp number for orders", "tel", "Orders open a chat with this number.")}${f("phone", "Phone shown to customers", "tel")}${f("address", "Address", "text")}${f("hours", "Opening hours", "text", "For example: 7 am to 10 pm, every day")}${f("delivery", "Delivery line", "text", "Shown after the total on every order. Leave empty to hide it.")}<button class="go">Save</button></form>`);
+      body(`<form class="panel" id="shop-form">${f("whatsapp", "WhatsApp number for orders", "tel", "Orders open a chat with this number.")}${f("phone", "Phone shown to customers", "tel")}${f("upi", "UPI ID for advance payment", "text", "For example: name@okaxis. Customers can pay in advance once this is filled. Check it twice: money goes to this ID.")}${f("address", "Address", "text")}${f("hours", "Opening hours", "text", "For example: 7 am to 10 pm, every day")}${f("delivery", "Delivery line", "text", "Shown after the total on every order. Leave empty to hide it.")}<button class="go">Save</button></form>`);
     },
-    customers() {
-      body(`<form class="panel" id="pin-form"><h2>Give a customer a new PIN</h2><p>Do this only when they message you <b>from their own number</b> on WhatsApp. Anyone else asking could be trying to see their orders.</p>
-        <label for="r-phone">Customer's mobile number</label><input id="r-phone" type="tel" inputmode="tel" required><button class="go">Make a new PIN</button><p id="r-out" role="status"></p></form>`);
+    async report() {
+      body(`<div class="a-tabs" role="group" aria-label="Period">${Object.entries(PERIODS).map(([k, v]) => `<button type="button" data-a="period" data-v="${k}" aria-pressed="${k === period}">${v}</button>`).join("")}</div><div id="r-body"><p class="sub">Loading</p></div>`);
+      const want = period, r = await run(() => api("GET", "/admin/report?period=" + want));
+      if (r && $("r-body") && want === period) $("r-body").innerHTML = report(r);
+    },
+    async customers() {
+      body(`<p class="sub">Tick “Udhaar” for people you give credit to. Only they can choose it when ordering.</p><div class="a-tools two"><input id="p-find" type="search" placeholder="Find by name or number" aria-label="Find a customer"></div><ul class="a-rows a-people" id="p-rows"></ul>`);
+      await findPeople("");
     },
   };
 
+  // ---- customers and udhaar ----
+  let asked = 0;
+  const findPeople = async (q) => {
+    const mine = ++asked, r = await run(() => api("GET", "/admin/customers?q=" + encodeURIComponent(q)));
+    if (!r || mine !== asked || !$("p-rows")) return;
+    people = r.customers;
+    $("p-rows").innerHTML = people.map((u) => `<li data-id="${u.id}"><div><h2>${esc(u.name)}</h2><p class="size"><a href="tel:+91${u.phone}">${u.phone}</a> · ${u.orders} ${u.orders === 1 ? "order" : "orders"}</p>${u.address ? `<p class="size">${esc(u.address)}</p>` : ""}</div>
+      <label class="a-tick"><input type="checkbox" data-u="khata" ${u.khata ? "checked" : ""}>Udhaar</label>
+      <input type="url" data-u="khata_link" value="${esc(u.khata_link)}" placeholder="Khatabook link (optional)" aria-label="Khatabook link for ${esc(u.name)}" ${u.khata ? "" : "hidden"}>
+      <button type="button" class="btn" data-a="pin">New PIN</button><p class="notice pin" role="status" hidden></p></li>`).join("") || `<li class="sub">${q ? "Nobody matches." : "No customers yet."}</li>`;
+  };
+  const savePerson = async (input) => {
+    const li = input.closest("[data-id]"), u = people.find((x) => x.id === li.dataset.id), box = li.querySelector('[data-u="khata"]'), link = li.querySelector('[data-u="khata_link"]');
+    const next = { khata: box.checked ? 1 : 0, khata_link: link.value.trim() };
+    if (await run(() => api("PUT", "/admin/customers/" + u.id, next), `${u.name} saved`)) Object.assign(u, next); else { box.checked = !!u.khata; link.value = u.khata_link; }
+    link.hidden = !u.khata;
+  };
+
+  // ---- sales report ----
+  const PERIODS = { today: "Today", week: "Last 7 days", month: "This month", last: "Last month" };
+  const dayName = (d) => new Date(d * 864e5).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "UTC" });
+  const report = (r) => {
+    const sales = r.days.reduce((s, d) => s + d.sales, 0), n = r.days.reduce((s, d) => s + d.orders, 0), whole = (x) => rupees(Math.round(x));
+    const stats = `<dl class="stats"><div><dt>Sales</dt><dd>${whole(sales)}</dd></div><div><dt>Orders</dt><dd>${n}</dd></div><div><dt>Average order</dt><dd>${n ? whole(sales / n) : "–"}</dd></div><div><dt>Cancelled</dt><dd>${r.cancelled}</dd></div></dl>`;
+    if (!n) return stats + `<p class="sub">No sales in this period.</p>`;
+    const days = Array.from({ length: r.to - r.from }, (_, i) => r.days.find((d) => d.day === r.from + i) || { day: r.from + i, sales: 0, orders: 0 });
+    const best = Math.max(...days.map((d) => d.sales)), unit = 10 ** Math.floor(Math.log10(best)), step = [0.25, 0.5, 1, 2, 2.5, 5].map((k) => k * unit).find((k) => k >= 1 && best / k <= 4) || unit * 5, top = Math.ceil(best / step) * step;
+    const ticks = Array.from({ length: Math.round(top / step) + 1 }, (_, i) => i * step), every = days.length > 10 ? 7 : 1;
+    const chart = days.length < 2 ? "" : `<div class="r-card"><h2>Sales each day</h2><div class="chart"><div class="y" aria-hidden="true">${ticks.map((t) => `<span>${rupees(t)}</span><i style="bottom:${(t / top) * 100}%">${rupees(t)}</i>`).join("")}</div>
+      <div class="bars">${ticks.slice(1).map((t) => `<hr style="bottom:${(t / top) * 100}%">`).join("")}${days.map((d) => { const words = `${dayName(d.day)}: ${rupees(d.sales)}, ${d.orders} ${d.orders === 1 ? "order" : "orders"}`; return `<button type="button" data-tip="${words}" aria-label="${words}"><i style="height:${(d.sales / top) * 100}%"></i></button>`; }).join("")}</div>
+      <div class="x" aria-hidden="true">${days.map((d, i) => `<span>${i % every ? "" : dayName(d.day)}</span>`).join("")}</div></div>
+      <details><summary>Show as a table</summary><table><tr><th>Day</th><th>Orders</th><th>Sales</th></tr>${days.map((d) => `<tr><td>${dayName(d.day)}</td><td>${d.orders}</td><td>${rupees(d.sales)}</td></tr>`).join("")}</table></details></div>`;
+    return `${stats}${chart}<div class="r-two"><div class="r-card"><h2>By payment</h2><table><tr><th>Type</th><th>Orders</th><th>Sales</th></tr>${r.pays.map((p) => `<tr><td>${{ cod: "Cash", upi: "UPI", khata: "Udhaar" }[p.pay]}</td><td>${p.orders}</td><td>${rupees(p.sales)}</td></tr>`).join("")}</table></div>
+      <div class="r-card"><h2>Best sellers</h2><table><tr><th>Product</th><th>Sold</th><th>Sales</th></tr>${r.top.map((p) => `<tr><td>${esc(p.name)} <span class="size">${esc(p.size)}</span></td><td>${p.qty}</td><td>${rupees(p.sales)}</td></tr>`).join("")}</table></div></div>
+      <p class="hint">Counts orders placed on this website that weren't cancelled. Counter sales, delivery charges and orders sent without an account aren't included.</p>`;
+  };
+  const tip = (b) => {
+    $("tip")?.remove();
+    if (!b) return;
+    const chart = b.closest(".chart"), t = Object.assign(document.createElement("div"), { id: "tip", textContent: b.dataset.tip });
+    chart.append(t);
+    const c = chart.getBoundingClientRect(), x = b.getBoundingClientRect(), half = t.offsetWidth / 2;
+    t.style.left = Math.min(c.width - half, Math.max(b.parentElement.offsetLeft + half, x.left + x.width / 2 - c.left)) + "px";
+  };
+
   // ---- orders ----
+  const waTo = (phone, words) => `https://wa.me/91${phone}?text=${encodeURIComponent(words).replace(/'/g, "%27")}`;
+  const updateText = (o) => {
+    const money = rupees(o.total), what = { new: `we have received your order ${o.no} for ${money}.`, packed: o.address === "" ? `your order ${o.no} is packed and ready to collect.` : `your order ${o.no} is packed and will leave the shop soon.`,
+      sent: `your order ${o.no} is on its way to you.`, done: `your order ${o.no} is complete. Thank you for shopping with us!`, cancelled: `your order ${o.no} has been cancelled.` }[o.status];
+    const ask = o.pay === "upi" && !o.paid && o.status !== "cancelled" && data.shop.upi ? ` Please pay ${money} by UPI to ${data.shop.upi} and send the screenshot here.` : "";
+    return `Hello ${o.name}, ${what}${ask}\n- Ganpati Store`;
+  };
+  const statuses = (o) => Object.entries(STATUS).filter(([k]) => k !== "sent" || o.address !== "" || o.status === "sent");
   const orderRow = (o) => `<li class="order" data-no="${o.no}"><div class="order-top"><h2>Order ${o.no}</h2>
-    ${o.status === "cancelled" ? `<span class="status cancelled">Cancelled</span>` : `<select data-o="status" aria-label="Status of order ${o.no}">${Object.entries(STATUS).map(([k, v]) => `<option value="${k}" ${k === o.status ? "selected" : ""}>${v}</option>`).join("")}</select>`}</div>
-    <p>${esc(o.name)}${o.phone ? `, <a href="tel:+91${o.phone}">${o.phone}</a> · <a href="https://wa.me/91${o.phone}" target="_blank" rel="noopener">WhatsApp</a>` : ""}</p><p class="sub">${when(o.created)}</p>
+    ${o.status === "cancelled" ? `<span class="status cancelled">Cancelled</span>` : `<select data-o="status" aria-label="Status of order ${o.no}">${statuses(o).map(([k, v]) => `<option value="${k}" ${k === o.status ? "selected" : ""}>${v}</option>`).join("")}</select>`}</div>
+    <p>${esc(o.name)}${o.phone ? `, <a href="tel:+91${o.phone}">${o.phone}</a>` : ""}</p><p class="sub">${when(o.created)}</p>
     <ul>${o.items.map((i) => `<li><span>${esc(i.name)} <span class="size">${esc(i.size)} × ${i.qty}</span></span><b>${rupees(i.price * i.qty)}</b></li>`).join("")}</ul>
-    ${o.note ? `<p class="notice">${esc(o.note)}</p>` : ""}<p class="total"><span>Total</span><b>${rupees(o.total)}</b></p>${data.shop.delivery ? `<p class="delivery">${esc(data.shop.delivery)}</p>` : ""}</li>`;
+    ${o.note ? `<p class="notice">${esc(o.note)}</p>` : ""}<p class="total"><span>Total</span><b>${rupees(o.total)}</b></p>${deliveryLine(o)}${howLines(o)}
+    ${o.pay === "upi" ? (o.status === "cancelled" ? (o.paid ? `<p class="notice">They had paid. Return ${rupees(o.total)} by UPI.</p>` : "") : `<label class="a-tick"><input type="checkbox" data-o="paid" ${o.paid ? "checked" : ""}>Money received in my UPI app</label>`) : ""}
+    ${o.pay === "khata" && (o.status !== "cancelled" || o.noted) ? (o.status === "cancelled" ? `<p class="notice">This was written in Khatabook. Remove ${rupees(o.total)} there.</p>` : `<label class="a-tick"><input type="checkbox" data-o="noted" ${o.noted ? "checked" : ""}>Written in Khatabook</label>`) : ""}
+    ${o.phone || o.pay === "khata" ? `<div class="a-jobs">${o.phone ? `<a class="btn" href="${waTo(o.phone, updateText(o))}" target="_blank" rel="noopener">Send update</a>` : ""}${o.pay === "khata" && !o.noted && o.status !== "cancelled" ? `<button type="button" class="btn" data-a="khata-copy">Copy for Khatabook</button>` : ""}${/^https:/.test(o.khata_link) ? `<a class="btn" href="${esc(o.khata_link)}" target="_blank" rel="noopener">Open Khatabook</a>` : ""}</div>` : ""}</li>`;
+  const openBar = () => data.shop.closed ? `<div class="a-bar shut"><span class="dot"></span><b>Shop is closed. No new orders.</b><button type="button" class="btn main" data-a="open">Open the shop</button></div>`
+    : `<div class="a-bar"><span class="dot"></span><b>Shop is open</b><input id="a-closed" maxlength="120" placeholder="Message, like: Opens at 7 am" aria-label="Message to show while closed"><button type="button" class="btn" data-a="shut">Close the shop</button></div>`;
   const drawOrders = (more) => {
-    const open = orders.filter((o) => o.status === "new").length;
-    body(`<p class="sub">${orders.length ? `${open} waiting to be packed. This list updates every 30 seconds.` : "No orders yet. They appear here as customers place them."}</p><ul class="orders">${orders.map(orderRow).join("")}</ul>
+    const open = orders.filter((o) => o.status === "new").length, khata = orders.filter((o) => o.pay === "khata" && !o.noted && o.status !== "cancelled").length;
+    body(`${openBar()}<div class="a-bar"><button type="button" class="btn" data-a="sound">${soundOn() ? "Turn sound off" : "Turn on new order sound"}</button><span class="sub">${soundOn() ? "Rings for new orders while this page stays open." : "Off. Tap to hear a ring for each new order."}</span></div>
+      <p class="sub">${orders.length ? `${open} waiting to be packed.${khata ? ` ${khata} to write in Khatabook.` : ""}` : "No orders yet. They appear here as customers place them."}</p><ul class="orders">${orders.map(orderRow).join("")}</ul>
       ${more ? `<button type="button" class="btn" data-a="older">Show older orders</button>` : ""}`);
   };
   const refreshOrders = async () => {
     const r = await run(() => api("GET", "/admin/orders"));
     if (r && tab === "orders" && $("a-body")) { orders = r.orders; drawOrders(orders.length === 50); }
   };
-  clearInterval(timer);
-  timer = setInterval(() => {
-    if (data && tab === "orders" && location.hash === "#admin" && !document.hidden && orders.length <= 50 && !$("a-body")?.contains(document.activeElement)) refreshOrders();
-  }, 30000);
+  // New orders are noticed by check() above; this also picks up ones that customers cancel.
+  setInterval(() => {
+    if (data && tab === "orders" && location.hash === "#admin" && !document.hidden && orders.length <= 50 && !busy()) refreshOrders();
+  }, 60000);
 
   // ---- products ----
   const shown = () => {
     const words = find.toLowerCase().split(/\s+/).filter(Boolean);
     return data.products.filter((p) => (!inCategory || p.cat === inCategory) && words.every((w) => `${p.name} ${p.hi}`.toLowerCase().includes(w)) &&
-      ({ "": true, check: !p.checked, out: p.stock === 0, low: p.stock > 0 && p.stock <= 5, off: p.price < p.mrp, photo: !p.image })[only]);
+      ({ "": true, check: !p.checked, out: p.stock === 0, low: p.stock !== null && p.stock <= FEW, off: p.price < p.mrp, photo: !p.image })[only]);
   };
   const row = (p) => `<li class="a-row" data-id="${p.id}"><input type="checkbox" data-f="pick" ${picked.has(p.id) ? "checked" : ""} aria-label="Select ${esc(p.name)}"><span class="thumb">${productArt(p)}</span>
     <div class="what"><h2>${esc(p.name)}</h2><p>${esc(p.size)}${p.size ? " · " : ""}${esc(cat(p.cat))}${p.checked ? "" : ` · <b class="low">price to check</b>`}</p></div>
@@ -138,7 +244,9 @@
       if (f !== "off") box("off").value = percent(p);
       li.querySelector(".low")?.remove();
     }
-    if (!(await saveRow({ ...p }))) { Object.assign(p, before); if ($("a-rows")) rows(); }
+    // Send the stock only when it was typed here, so a price change can't undo a sale made meanwhile.
+    const { stock, ...rest } = p;
+    if (await saveRow(f === "stock" ? { ...p } : rest)) refill(); else { Object.assign(p, before); if ($("a-rows")) rows(); }
   };
 
   // ---- pictures: shrunk in the browser first, so uploads are quick and pages stay light ----
@@ -177,6 +285,24 @@
   const acts = {
     tab: (b) => { tab = b.dataset.v; frame(); view.querySelector(`[data-v=${tab}]`).focus(); },
     logout: async () => { await run(() => api("POST", "/admin/logout", {})); data = null; login(); },
+    refill: () => { find = ""; inCategory = ""; only = "low"; tab = "products"; frame(); },
+    period: (b) => { period = b.dataset.v; screens.report(); },
+    open: () => setOpen(true),
+    shut: () => setOpen(false),
+    sound: async () => {
+      if (soundOn()) { await audio.suspend(); awake?.release().catch(() => {}); } else {
+        try { audio ||= new AudioContext(); await audio.resume(); } catch { return message("This browser can't play the sound.", true); }
+        ring(); stayAwake();
+      }
+      drawOrders(orders.length > 0 && orders.length % 50 === 0);
+    },
+    "khata-copy": async (b) => { const o = orders.find((x) => x.no === +b.closest("[data-no]").dataset.no), words = `${o.name} ${o.phone}, ${rupees(o.total)}, order ${o.no}`; message(await copy(words) ? "Copied. Paste it in Khatabook." : words); },
+    pin: async (b) => {
+      const li = b.closest("[data-id]"), u = people.find((x) => x.id === li.dataset.id), out = li.querySelector(".pin");
+      if (!sure(b, "Tap again to change PIN")) { out.hidden = false; out.textContent = "Do this only if they messaged you from their own number. Anyone else asking could be trying to see their orders."; return; }
+      const x = await run(() => api("POST", "/admin/reset-pin", { phone: u.phone }));
+      if (x) { out.hidden = false; out.innerHTML = `New PIN: <b class="big">${x.pin}</b><br>Send it to ${esc(u.name)} on WhatsApp. They can change it under Account.`; }
+    },
     older: async () => { const r = await run(() => api("GET", "/admin/orders?before=" + orders.at(-1).no)); if (r) { orders.push(...r.orders); drawOrders(r.orders.length === 50); } },
     new: () => openEdit(null),
     edit: (b) => openEdit(data.products.find((p) => p.id === b.closest("[data-id]").dataset.id)),
@@ -194,6 +320,8 @@
     "cat-delete": async (b) => { if (sure(b, "Tap again to delete") && await run(async () => { await api("DELETE", "/admin/categories/" + b.closest("[data-id]").dataset.id); await reload(); }, "Category deleted")) screens.categories(); },
     "cat-nophoto": (b) => saveCat(b.closest("[data-id]").dataset.id, { image: "" }),
   };
+  const setOpen = async (open) => { const note = open ? "" : $("a-closed").value; if (await run(async () => { await api("PUT", "/admin/open", { open, note }); await reload(); }, open ? "The shop is open" : "The shop is closed")) drawOrders(orders.length > 0 && orders.length % 50 === 0); };
+  let typing;
   const saveCat = async (id, change) => {
     const c = data.categories.find((x) => x.id === id);
     if (await run(async () => { await api("PUT", "/admin/categories/" + id, { name: c.name, image: c.image, ...change }); await reload(); }, "Category saved") || !("image" in change)) screens.categories();
@@ -202,6 +330,7 @@
   on("click", (e) => { const b = e.target.closest("[data-a]"); if (b) acts[b.dataset.a](b); });
   on("input", (e) => {
     const t = e.target;
+    if (t.id === "p-find") { clearTimeout(typing); typing = setTimeout(() => findPeople(t.value), 300); }
     if (t.id === "a-find") { find = t.value; rows(); }
     if (t.id === "e-mrp" || t.id === "e-off") { const m = Number($("e-mrp").value); if (m > 0) $("e-price").value = discounted(m, Number($("e-off").value)); }
     if (t.id === "e-price") { const m = Number($("e-mrp").value), n = Number(t.value); if (m > 0 && n > 0 && n <= m) $("e-off").value = percent({ mrp: m, price: n }); }
@@ -212,9 +341,14 @@
     else if (t.id === "a-only") { only = t.value; rows(); }
     else if (t.id === "a-all") { shown().forEach((p) => (t.checked ? picked.add(p.id) : picked.delete(p.id))); rows(); }
     else if (t.dataset.f) changeRow(t);
-    else if (t.dataset.o) {
+    else if (t.dataset.u) savePerson(t);
+    else if (t.type === "checkbox" && t.dataset.o) {
+      const o = orders.find((x) => x.no === +t.closest("[data-no]").dataset.no), k = t.dataset.o;
+      if (await run(() => api("PUT", "/admin/orders/" + o.no, { [k]: t.checked }), `Order ${o.no} saved`)) o[k] = t.checked ? 1 : 0;
+      if (tab === "orders") drawOrders(orders.length % 50 === 0);
+    } else if (t.dataset.o) {
       const no = t.closest("[data-no]").dataset.no, o = orders.find((x) => x.no === +no);
-      if (await run(() => api("PUT", "/admin/orders/" + no, { status: t.value }), `Order ${no}: ${STATUS[t.value].toLowerCase()}`)) o.status = t.value;
+      if (await run(() => api("PUT", "/admin/orders/" + no, { status: t.value }), `Order ${no}: ${STATUS[t.value].toLowerCase()}`)) { o.status = t.value; if (o.status === "cancelled") run(reload); }
       if (tab === "orders") drawOrders(orders.length % 50 === 0 && orders.length > 0);
     } else if (t.dataset.c === "name") { if (t.value.trim()) saveCat(t.closest("[data-id]").dataset.id, { name: t.value }); else screens.categories(); }
     else if (t.dataset.c === "photo" && t.files[0]) { const id = t.closest("[data-id]").dataset.id, image = await run(() => upload(t.files[0])); if (image) saveCat(id, { image }); }
@@ -234,11 +368,9 @@
       if (await run(async () => { await api("POST", "/admin/categories", { name: $("c-name").value }); await reload(); }, "Category added. It shows in the store once it has a product.")) screens.categories();
     } else if (id === "shop-form") {
       if (await run(async () => { await api("PUT", "/admin/shop", Object.fromEntries(new FormData(e.target))); await reload(); }, "Shop details saved")) screens.shop();
-    } else if (id === "pin-form") {
-      const r = await run(() => api("POST", "/admin/reset-pin", { phone: $("r-phone").value }));
-      $("r-out").innerHTML = r ? `New PIN for ${esc(r.name)}: <b class="big">${r.pin}</b><br>Send it to them on WhatsApp. They can change it under Account.` : "";
     } else if (id === "edit-form") {
       const p = { ...editing, checked: true, name: $("e-name").value, hi: $("e-hi").value, size: $("e-size").value, cat: $("e-cat").value, mrp: $("e-mrp").value, price: $("e-price").value, stock: $("e-stock").validity.badInput ? -1 : $("e-stock").value };
+      if (p.id && String(p.stock) === String(editing.stock ?? "")) delete p.stock;
       $("e-save").disabled = true;
       try {
         await queue.get(p.id);
@@ -248,6 +380,7 @@
       } catch (x) { $("e-error").textContent = x.message; $("e-save").disabled = false; }
     }
   });
+  for (const type of ["pointerover", "focusin"]) on(type, (e) => { const b = e.target.closest("[data-tip]"); if (b || $("tip")) tip(b); });
   // Leaving admin: the store should show what was just changed.
   addEventListener("hashchange", (e) => { if (e.oldURL.endsWith("#admin")) loadShop().then(render).catch(() => {}); });
 }

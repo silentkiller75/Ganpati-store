@@ -7,10 +7,14 @@
 <meta name="claude:search" content="A grocery store page for a mini mart. Shoppers browse picture category tiles, search products in English or Hindi, add items to a cart and send the order on WhatsApp. Bright drawn packs on a light background, like a quick-commerce app.">
 <meta name="description" content="Pick your groceries and send the order to Ganpati Store on WhatsApp.">
 <meta name="theme-color" content="#faf9f4">
+<link rel="manifest" href="app.webmanifest">
+<link rel="icon" href="icons/192.png">
+<link rel="apple-touch-icon" href="icons/apple.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <p class="sample" id="sample" hidden>Prices are being updated. The shop will confirm your total.</p>
+<p class="sample shut" id="closed" hidden></p>
 <header class="top">
   <a class="brand" href="#store"><span>Ganpati Store</span> <span class="brand-hi" lang="hi">गणपति स्टोर</span></a>
   <label class="search">
@@ -37,6 +41,7 @@
   <a href="#cart" data-nav="cart"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l1 13H4zM8.500 10V7a3.500 3.500 0 0 1 7 0v3"/></svg><b id="badge" hidden></b>Cart</a>
   <a href="#account" data-nav="account"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.500 3.500-7 8-7s8 2.500 8 7"/></svg><span id="who">Log in</span></a>
 </nav>
+<dialog id="pay" aria-label="Pay by UPI"></dialog>
 <p class="sr" id="live" role="status"></p>
 <script src="art.js"></script>
 <script src="app.js"></script>

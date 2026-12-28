@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const KEY = "ganpati-cart-2";
-let DB = { shop: {}, categories: [], products: [] }, byId = new Map(), user = null, justPlaced = null, afterLogin = "";
+let DB = { shop: {}, categories: [], products: [] }, byId = new Map(), user = null, justPlaced = null, afterLogin = "", upi = "", orders = [], cartNews = "";
 
 // Every request to our server goes through here. Errors come back as readable messages.
 async function api(method, path, body) {
@@ -19,12 +19,13 @@ const when = (t) => new Date(t * 1000).toLocaleString("en-IN", { day: "numeric",
 const inCat = (id) => DB.products.filter((p) => p.cat === id);
 
 // cart: product id -> quantity. wanted: out-of-stock products the customer asked for.
-let cart = new Map(), wanted = new Set(), note = "";
+// deliver, address and pay are how this customer wants the order.
+let cart = new Map(), wanted = new Set(), note = "", deliver = true, address = "", pay = "cod";
 try {
   const s = JSON.parse(localStorage.getItem(KEY)) || {};
-  cart = new Map(s.cart || []); wanted = new Set(s.wanted || []); note = s.note || "";
+  cart = new Map(s.cart || []); wanted = new Set(s.wanted || []); note = s.note || ""; deliver = s.deliver !== false; address = s.address || ""; pay = s.pay || "cod";
 } catch {}
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ cart: [...cart], wanted: [...wanted], note })); } catch {} };
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ cart: [...cart], wanted: [...wanted], note, deliver, address, pay })); } catch {} };
 const emptyCart = () => { cart.clear(); wanted.clear(); note = ""; save(); };
 // Drops products that are gone, and lowers quantities to what is left.
 function tidyCart() {
@@ -45,7 +46,9 @@ async function loadShop() {
     dd.innerHTML = key === "phone" ? `<a href="tel:${value.replace(/[^\d+]/g, "")}">${esc(value)}</a>` : esc(value);
   });
   $("visit").hidden = !(DB.shop.address || DB.shop.hours || DB.shop.phone);
-  $("sample").hidden = DB.pricesChecked;
+  $("sample").hidden = DB.pricesChecked || DB.shop.closed;
+  $("closed").hidden = !DB.shop.closed;
+  $("closed").textContent = "The shop is closed right now. " + (DB.shop.closed_note || "You can fill your cart and order later.");
 }
 
 const count = () => [...cart.values()].reduce((a, b) => a + b, 0);
@@ -68,7 +71,7 @@ const grid = (list) => `<ul class="cards">${list.map(card).join("")}</ul>`;
 const back = `<a class="back" href="#store"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>All categories</a>`;
 
 const home = () => `<h1>Shop by category</h1><ul class="cats">${DB.categories.filter((c) => inCat(c.id).length).map((c) =>
-  `<li><a href="#${c.id}"><span class="tile" style="background:${esc(c.tint)}">${categoryArt(c, inCat(c.id))}</span>${esc(c.name)}</a></li>`).join("")}</ul>`;
+  `<li><a href="#${c.id}"><span class="tile" style="background:${esc(c.tint)}">${categoryArt(c, inCat(c.id))}</span>${esc(c.name)}</a></li>`).join("")}</ul>${installPanel()}`;
 const category = (c) => `${back}<h1>${esc(c.name)}</h1><p class="sub">${things(inCat(c.id).length)}</p>${grid(inCat(c.id))}`;
 const results = (q) => {
   const words = q.toLowerCase().split(/\s+/), catName = Object.fromEntries(DB.categories.map((c) => [c.id, c.name]));
@@ -80,40 +83,66 @@ const results = (q) => {
 };
 
 // ---- cart and orders ----
-const deliveryLine = () => (DB.shop.delivery ? `<p class="delivery">${esc(DB.shop.delivery)}</p>` : "");
+const forDelivery = (o) => o.address !== ""; // "" means the customer collects it
+const deliveryLine = (o) => (DB.shop.delivery && forDelivery(o) ? `<p class="delivery">${esc(DB.shop.delivery)}</p>` : "");
+const PAY = { cod: "Cash on delivery", upi: "UPI in advance", khata: "Udhaar" };
+const payName = (o) => (o.pay === "cod" && !forDelivery(o) ? "Cash at the shop" : PAY[o.pay]) + (o.pay === "upi" && o.no ? (o.paid ? ", paid" : ", not confirmed yet") : "");
+const payChoices = () => ["cod", ...(DB.shop.upi ? ["upi"] : []), ...(user?.khata ? ["khata"] : [])];
+const howLines = (o) => `<dl class="how">${o.address === null ? "" : `<div><dt>${o.address ? "Deliver to" : "Collect"}</dt><dd>${o.address ? esc(o.address) : "From the shop"}</dd></div>`}<div><dt>Payment</dt><dd>${payName(o)}</dd></div></dl>`;
 const fullNote = () => [wanted.size ? "Please get when in stock: " + [...wanted].map((id) => byId.get(id).name).join(", ") : "", note.trim()].filter(Boolean).join(". ").slice(0, 500);
 const waLink = (o) => {
   const lines = [o.no ? `Hello Ganpati Store, this is order ${o.no}` + (user ? ` from ${user.name} (${user.phone})` : "") + ":" : "Hello Ganpati Store, my order:",
     ...o.items.map((i) => `- ${i.name}${i.size ? ` (${i.size})` : ""} x ${i.qty}: ${rupees(i.price * i.qty)}`),
-    ...(o.items.length ? [`Total: ${rupees(o.total)}`] : []), ...(DB.shop.delivery ? [DB.shop.delivery] : []), ...(o.note ? ["Note: " + o.note] : [])];
+    ...(o.items.length ? [`Total: ${rupees(o.total)}`] : []), ...(DB.shop.delivery && forDelivery(o) ? [DB.shop.delivery] : []),
+    ...(o.address === null ? [] : [o.address ? "Deliver to: " + o.address : "I will collect it from the shop."]), "Payment: " + payName(o), ...(o.note ? ["Note: " + o.note] : [])];
   return `https://wa.me/${DB.shop.whatsapp}?text=${encodeURIComponent(lines.join("\n")).replace(/'/g, "%27")}`;
 };
-const cartOrder = () => ({ items: [...cart].map(([id, qty]) => ({ ...byId.get(id), qty })), total: total(), note: fullNote() });
+const cartOrder = () => ({ items: [...cart].map(([id, qty]) => ({ ...byId.get(id), qty })), total: total(), note: fullNote(), address: deliver ? address.trim() || "(I will send my address)" : "", pay: payChoices().includes(pay) ? pay : "cod" });
 const pickChat = () => (DB.shop.whatsapp ? "" : " WhatsApp will ask you to pick the shop's chat.");
+const radio = (name, value, now, label, hint) => `<label class="pick"><input type="radio" name="${name}" value="${value}" ${value === now ? "checked" : ""}><span>${label}${hint ? `<small>${hint}</small>` : ""}</span></label>`;
+const checkout = () => `<fieldset><legend>How do you want it?</legend>${radio("deliver", "yes", deliver ? "yes" : "no", "Deliver it")}${radio("deliver", "no", deliver ? "yes" : "no", "I'll collect it")}</fieldset>
+  ${deliver ? `<label for="address">Delivery address</label><textarea id="address" rows="3" maxlength="300" autocomplete="street-address" placeholder="House, street, area, landmark">${esc(address)}</textarea>` : ""}
+  <fieldset><legend>How will you pay?</legend>${payChoices().map((k) => radio("pay", k, payChoices().includes(pay) ? pay : "cod", k === "cod" && !deliver ? "Cash at the shop" : PAY[k],
+    { cod: "", upi: "Pay with any UPI app right after you order.", khata: "Added to your account with the shop." }[k])).join("")}</fieldset>`;
 const cartPage = () => {
-  if (!cart.size && !wanted.size) return `<h1>Your cart</h1><div class="empty"><p>Your cart is empty.</p><a class="go" href="#store">Browse the store</a></div>`;
-  return `<h1>Your cart</h1><div class="cart"><ul class="lines">${[...cart.keys(), ...wanted].map((id) => {
+  const news = cartNews ? `<p class="notice" role="status">${esc(cartNews)}</p>` : "";
+  cartNews = "";
+  if (!cart.size && !wanted.size) return `<h1>Your cart</h1>${news}<div class="empty"><p>Your cart is empty.</p><a class="go" href="#store">Browse the store</a></div>`;
+  return `<h1>Your cart</h1>${news}<div class="cart"><ul class="lines">${[...cart.keys(), ...wanted].map((id) => {
     const p = byId.get(id), q = cart.get(id);
     return `<li><div class="thumb">${productArt(p)}</div><div class="what"><h2>${esc(p.name)}</h2><p>${esc(p.size)}${p.size ? ", " : ""}${q ? rupees(p.price) + " each" : "out of stock"}</p></div>
       <div class="ctl">${control(p)}</div><b class="sum">${q ? rupees(p.price * q) : ""}</b></li>`;
   }).join("")}</ul>
-  <aside class="bill"><p class="total"><span>Total</span><b>${rupees(total())}</b></p>${deliveryLine()}${saved() > 0 ? `<p class="ok">You save ${rupees(saved())}</p>` : ""}
+  <aside class="bill"><p class="total"><span>Total</span><b>${rupees(total())}</b></p>${deliveryLine({ address: deliver ? null : "" })}${saved() > 0 ? `<p class="ok">You save ${rupees(saved())}</p>` : ""}
+    ${checkout()}
     <label for="note">Anything else?</label><textarea id="note" rows="3" maxlength="300" placeholder="A brand, a size, something not listed">${esc(note)}</textarea>
-    ${user ? `<button type="button" class="go" data-act="place">Place order</button><p class="error" id="error" role="alert"></p><p class="hint">Next, you send it to the shop on WhatsApp.</p>`
+    ${DB.shop.closed ? `<p class="notice">${esc($("closed").textContent)}</p>` : user ? `<button type="button" class="go" data-act="place">Place order</button><p class="error" id="error" role="alert"></p><p class="hint">Next, you send it to the shop on WhatsApp.</p>`
       : `<button type="button" class="go" data-act="login">Log in to order</button><p class="hint">Your orders are saved to your account.</p>
          <p class="links"><a id="guest" href="${waLink(cartOrder())}" target="_blank" rel="noopener">Order on WhatsApp without an account</a></p>`}
     <p class="links"><button type="button" data-act="clear">Empty cart</button></p></aside></div>`;
 };
-const STATUS = { new: "Placed", packed: "Packed", done: "Completed", cancelled: "Cancelled" };
+const STATUS = { new: "Placed", packed: "Packed", sent: "Out for delivery", done: "Completed", cancelled: "Cancelled" };
 const orderCard = (o) => `<li class="order"><div class="order-top"><h2>Order ${o.no}</h2><span class="status ${o.status}">${STATUS[o.status]}</span></div><p class="sub">${when(o.created)}</p>
   <ul>${o.items.map((i) => `<li><span>${esc(i.name)} <span class="size">${esc(i.size)} × ${i.qty}</span></span><b>${rupees(i.price * i.qty)}</b></li>`).join("")}</ul>
-  ${o.note ? `<p class="size">${esc(o.note)}</p>` : ""}<p class="total"><span>Total</span><b>${rupees(o.total)}</b></p>${deliveryLine()}
-  ${o.status === "cancelled" ? "" : `<p class="links"><a href="${waLink(o)}" target="_blank" rel="noopener">Send on WhatsApp</a>${o.status === "new" ? `<button type="button" data-act="cancel" data-no="${o.no}">Cancel order</button>` : ""}</p>`}</li>`;
+  ${o.note ? `<p class="size">${esc(o.note)}</p>` : ""}<p class="total"><span>Total</span><b>${rupees(o.total)}</b></p>${deliveryLine(o)}${howLines(o)}
+  <p class="links">${o.items.length ? `<button type="button" data-act="again" data-no="${o.no}">Order again</button>` : ""}${o.status === "cancelled" ? "" : `<a href="${waLink(o)}" target="_blank" rel="noopener">Send on WhatsApp</a>${o.status === "new" ? `<button type="button" data-act="cancel" data-no="${o.no}">Cancel order</button>` : ""}${o.pay === "upi" && !o.paid && upi ? `<button type="button" data-act="payNow" data-no="${o.no}">Pay by UPI</button>` : ""}`}</p></li>`;
 const placedPage = (o) => `<div class="done"><h1>Order ${o.no} is saved</h1><p>Send it to the shop on WhatsApp so they start on it.${pickChat()}</p>
-  <a class="go" href="${waLink(o)}" target="_blank" rel="noopener">Send on WhatsApp</a></div>`;
+  <a class="go" href="${waLink(o)}" target="_blank" rel="noopener">Send on WhatsApp</a>${o.pay === "upi" && upi ? `<button type="button" class="go plain" data-act="payNow" data-no="${o.no}">Then pay ${rupees(o.total)} by UPI</button>` : ""}</div>`;
+// The QR code is made on this device. Nothing here can see whether the money arrived: the shop checks its UPI app.
+async function showPay(o) {
+  if (!window.qrcode) await new Promise((ok, no) => document.head.append(Object.assign(document.createElement("script"), { src: "qr.js", onload: ok, onerror: () => no(new Error("Check your internet and try again.")) })));
+  const link = "upi://pay?" + Object.entries({ pa: upi, pn: "Ganpati Store", am: o.total.toFixed(2), cu: "INR", tn: "Order " + o.no }).map(([k, v]) => `${k}=${encodeURIComponent(v).replace("%40", "@")}`).join("&");
+  const qr = qrcode(0, "M");
+  qr.addData(link); qr.make();
+  const d = $("pay");
+  d.innerHTML = `<h2>Pay ${rupees(o.total)}</h2><p>Scan with any UPI app. The amount is filled in.</p><div class="qr" role="img" aria-label="UPI QR code for ${rupees(o.total)}">${qr.createSvgTag({ cellSize: 4, margin: 16, scalable: true })}</div>
+    <p>On this phone? <a href="${esc(link)}">Open your UPI app</a>, or pay to this UPI ID:</p><p class="upi"><b>${esc(upi)}</b><button type="button" class="btn" data-copy="${esc(upi)}">Copy</button></p>
+    ${deliveryLine(o)}<p class="hint">After paying, send the payment screenshot to the shop on WhatsApp. Your order shows as paid once the shop has checked it.</p><button type="button" class="go" data-close>Done</button>`;
+  d.showModal();
+}
 async function ordersPage() {
   if (!user) return needLogin("orders");
-  const { orders } = await api("GET", "/orders");
+  ({ orders, upi } = await api("GET", "/orders"));
   const top = justPlaced ? placedPage(justPlaced) : "";
   return `${top}<h1>Your orders</h1>${orders.length ? `<ul class="orders">${orders.map(orderCard).join("")}</ul>` : `<div class="empty"><p>No orders yet.</p><a class="go" href="#store">Browse the store</a></div>`}`;
 }
@@ -128,11 +157,25 @@ const loginPage = () => `<form class="panel" id="login"><h1>${mode === "signup" 
   <label for="f-pin">6-digit PIN</label><input id="f-pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" title="6 digits" autocomplete="${mode === "signup" ? "new-password" : "current-password"}" required>
   <p class="hint">${mode === "signup" ? "Choose a PIN only you know. It keeps your orders private." : "Forgot your PIN? Message the shop on WhatsApp from this number and ask for a new one."}</p>
   <p class="error" id="error" role="alert"></p><button class="go">${mode === "signup" ? "Create account" : "Log in"}</button></form>`;
-const accountPage = () => !user ? loginPage() : `<div class="panel"><h1>${esc(user.name)}</h1><p class="sub">+91 ${user.phone}</p>
+// ---- install as an app: the browser offers it, we only show the button ----
+let installer = null;
+const installed = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone;
+const isApple = /iPhone|iPad/.test(navigator.userAgent);
+const installPanel = () => installed() || !document.querySelector("link[rel=manifest]") || !(installer || isApple) ? "" : `<div class="panel" id="install"><h2>Install the app</h2>${installer
+  ? `<p>Puts Ganpati Store on your home screen. It's free and takes almost no space.</p><button type="button" class="go" data-act="install">Install</button>`
+  : `<p>In Safari, tap the Share button, then <b>Add to Home Screen</b>.</p>`}</div>`;
+addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installer = e; if (["", "#store", "#account"].includes(location.hash) && !$("search").value && !$("view").contains(document.activeElement)) render(); });
+addEventListener("appinstalled", () => { installer = null; $("install")?.remove(); });
+const accountPage = () => !user ? loginPage() + installPanel() : `<div class="panel"><h1>${esc(user.name)}</h1><p class="sub">+91 ${user.phone}</p>
   <p class="links"><a href="#orders">Your orders</a><button type="button" data-act="logout">Log out</button></p></div>
+  ${user.khata ? `<div class="panel"><h2>Udhaar</h2><p>You can choose Udhaar when you order. The shop keeps your account in Khatabook.</p>${user.khataLink ? `<p class="links"><a href="${esc(user.khataLink)}" target="_blank" rel="noopener">See your Khatabook account</a></p>` : ""}</div>` : ""}
+  ${installPanel()}
+  <form class="panel" id="me"><h2>Your details</h2><label for="m-name">Name</label><input id="m-name" name="name" maxlength="60" autocomplete="name" value="${esc(user.name)}" required>
+  <label for="m-address">Delivery address</label><textarea id="m-address" name="address" rows="3" maxlength="300" autocomplete="street-address">${esc(user.address)}</textarea>
+  <p class="error" role="alert"></p><button class="go">Save</button></form>
   <form class="panel" id="pin"><h2>Change PIN</h2><label for="p-old">Current PIN</label><input id="p-old" name="old" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" title="6 digits" autocomplete="current-password" required>
   <label for="p-new">New PIN</label><input id="p-new" name="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" title="6 digits" autocomplete="new-password" required>
-  <p class="error" id="error" role="alert"></p><button class="go">Change PIN</button></form>
+  <p class="error" role="alert"></p><button class="go">Change PIN</button></form>
   <div class="panel"><h2>Delete account</h2><p>This removes your name and number, including from past orders.</p><p class="links"><button type="button" class="danger" data-act="delete">Delete my account</button></p></div>`;
 const showUser = () => { $("who").textContent = user ? "Account" : "Log in"; };
 
@@ -168,6 +211,7 @@ function openAdmin() {
   const js = Object.assign(document.createElement("script"), { src: "admin.js", onload: () => window.admin() });
   document.head.append(css, js);
 }
+const copy = async (t) => { try { await navigator.clipboard.writeText(t); return true; } catch { return false; } };
 const showError = (e) => { if ($("error")) $("error").textContent = e.message; };
 const goTo = (hash) => { if (location.hash === "#" + hash) return go(); location.hash = hash; };
 // Buttons that can't be undone ask once more by changing their own words.
@@ -187,13 +231,18 @@ const actions = {
   async place(b) {
     b.disabled = true;
     try {
-      const { order } = await api("POST", "/orders", { items: [...cart].map(([id, qty]) => ({ id, qty })), note: fullNote() });
+      const { order } = await api("POST", "/orders", { items: [...cart].map(([id, qty]) => ({ id, qty })), note: fullNote(), deliver, address, pay: payChoices().includes(pay) ? pay : "cod" });
       justPlaced = order;
+      if (order.address) user.address = order.address;
       emptyCart(); badge();
       loadShop().catch(() => {});
       goTo("orders");
     } catch (e) {
-      if (e.status === 401) { user = null; showUser(); render(); } else { showError(e); b.disabled = false; }
+      if (e.status === 401) { user = null; showUser(); render(); } else {
+        // Stock, prices or opening may have changed, so show the cart as it is now.
+        if (e.status === 409) { await loadShop().catch(() => {}); await render(); }
+        showError(e); b.disabled = false;
+      }
     }
   },
   async cancel(b) {
@@ -201,10 +250,23 @@ const actions = {
     try { await api("POST", `/orders/${b.dataset.no}/cancel`, {}); if (justPlaced?.no === +b.dataset.no) justPlaced = null; } catch (e) { b.textContent = e.message; return; }
     render();
   },
+  again(b) {
+    const o = orders.find((x) => x.no === +b.dataset.no), missed = [];
+    for (const i of o.items) {
+      const max = byId.get(i.id)?.max || 0, q = Math.min(max, (cart.get(i.id) || 0) + i.qty);
+      if (q) cart.set(i.id, q);
+      if (!max) missed.push(i.name);
+    }
+    cartNews = `Order ${o.no} is in your cart, at today's prices.` + (missed.length ? ` Not available now: ${missed.join(", ")}.` : "");
+    save(); goTo("cart");
+  },
+  payNow: (b) => showPay(orders.find((x) => x.no === +b.dataset.no)),
+  async install() { const p = installer; installer = null; await p.prompt(); render(); },
   async logout() { await api("POST", "/logout", {}); signedOut(); },
   async delete(b) { if (sure(b, "Tap again to delete for good")) { await api("DELETE", "/me"); signedOut(); } },
 };
-function signedOut() { user = null; justPlaced = null; mode = "login"; emptyCart(); showUser(); goTo("store"); }
+function signedOut() { user = null; justPlaced = null; mode = "login"; deliver = true; address = ""; pay = "cod"; upi = ""; orders = []; emptyCart(); showUser(); goTo("store"); }
+const useAddress = () => { if (!address && user?.address) { address = user.address; save(); } };
 
 $("view").addEventListener("click", async (e) => {
   const b = e.target.closest("[data-act]");
@@ -225,26 +287,43 @@ $("view").addEventListener("click", async (e) => {
   const same = [...$("view").querySelectorAll("[data-act]")].filter((x) => x.dataset.p === id && !x.disabled);
   (same.find((x) => x.dataset.act === act) || same[0] || $("view")).focus({ preventScroll: true });
 });
-$("view").addEventListener("input", (e) => { if (e.target.id === "note") { note = e.target.value; save(); if ($("guest")) $("guest").href = waLink(cartOrder()); } });
+$("view").addEventListener("input", (e) => { if (["note", "address"].includes(e.target.id)) { e.target.id === "note" ? (note = e.target.value) : (address = e.target.value); save(); if ($("guest")) $("guest").href = waLink(cartOrder()); } });
+$("view").addEventListener("change", async (e) => {
+  const { name, value } = e.target;
+  if (e.target.type !== "radio" || !["deliver", "pay"].includes(name)) return;
+  name === "pay" ? (pay = value) : (deliver = value === "yes");
+  save();
+  await render();
+  $("view").querySelector(`[name=${name}][value=${value}]`).focus({ preventScroll: true });
+});
+$("pay").addEventListener("click", async (e) => {
+  if (e.target.closest("[data-close]")) $("pay").close();
+  const c = e.target.closest("[data-copy]");
+  if (c) c.textContent = await copy(c.dataset.copy) ? "Copied" : "Copy by hand";
+});
 $("view").addEventListener("submit", async (e) => {
-  if (!["login", "pin"].includes(e.target.id)) return;
+  if (!["login", "pin", "me"].includes(e.target.id)) return;
   e.preventDefault();
-  const form = e.target, data = Object.fromEntries(new FormData(form)), b = form.querySelector(".go");
+  const form = e.target, data = Object.fromEntries(new FormData(form)), b = form.querySelector(".go"), problem = form.querySelector(".error");
   b.disabled = true;
   try {
     if (form.id === "pin") {
       await api("POST", "/pin", data);
-      form.reset(); $("error").textContent = ""; b.textContent = "PIN changed";
+      form.reset(); problem.textContent = ""; b.textContent = "PIN changed";
+    } else if (form.id === "me") {
+      user = (await api("PUT", "/me", data)).user;
+      address = user.address; save();
+      problem.textContent = ""; b.textContent = "Saved";
     } else {
       user = (await api("POST", mode === "signup" ? "/signup" : "/login", data)).user;
-      mode = "login"; showUser();
+      mode = "login"; showUser(); useAddress();
       const next = afterLogin || "store";
       afterLogin = "";
       goTo(next);
     }
   } catch (err) {
-    showError(err);
-    if (err.status === 401 && form.id === "pin") { user = null; showUser(); render(); }
+    problem.textContent = err.message;
+    if (err.status === 401 && form.id !== "login") { user = null; showUser(); render(); }
   }
   b.disabled = false;
 });
@@ -264,6 +343,7 @@ document.addEventListener("click", (e) => { const a = e.target.closest('a[href^=
     const [me] = await Promise.all([api("GET", "/me"), loadShop()]);
     user = me.user;
     if (user) mode = "login";
+    useAddress();
     showUser();
     await render();
   } catch (e) {

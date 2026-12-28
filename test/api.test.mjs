@@ -12,6 +12,7 @@ const server = spawn("node", ["node_modules/wrangler/bin/wrangler.js", "dev", "-
 class Browser {
   jar = {};
   async go(method, path, body, headers = {}) {
+    if (method === "POST" && path === "/api/orders") body = { deliver: false, pay: "cod", ...body };
     const res = await fetch(BASE + path, { method, headers: { "x-store": "1", cookie: Object.entries(this.jar).map((e) => e.join("=")).join("; "), ...headers },
       body: body === undefined ? undefined : body instanceof Uint8Array ? body : JSON.stringify(body) });
     for (const c of res.headers.getSetCookie()) { const [k, v] = c.split(";")[0].split("="); v ? (this.jar[k] = v) : delete this.jar[k]; this.last = c; }
@@ -125,6 +126,65 @@ try {
       assert.equal((await admin.go("PUT", "/api/admin/shop", { delivery })).status, 200);
       assert.equal((await guest.go("GET", "/api/shop")).shop.delivery, delivery);
     }
+  });
+  await test("delivery address: needed for delivery, saved for next time, private", async () => {
+    const items = [{ id: P[5].id, qty: 1 }];
+    assert.equal((await a.go("POST", "/api/orders", { items, deliver: true })).status, 400);
+    const { order } = await a.go("POST", "/api/orders", { items, deliver: true, address: "12 Temple Road, Pune" });
+    assert.equal(order.address, "12 Temple Road, Pune");
+    assert.equal((await a.go("GET", "/api/me")).user.address, "12 Temple Road, Pune");
+    assert.equal((await b.go("GET", "/api/me")).user.address, "");
+  });
+  await test("closed shop takes no orders", async () => {
+    const items = [{ id: P[5].id, qty: 1 }];
+    await admin.go("PUT", "/api/admin/open", { open: false, note: "Opens at 7 am" });
+    const r = await a.go("POST", "/api/orders", { items });
+    assert.equal(r.status, 409); assert.match(r.error, /Opens at 7 am/);
+    assert.equal((await guest.go("GET", "/api/shop")).shop.closed, true);
+    await admin.go("PUT", "/api/admin/open", { open: true });
+    assert.equal((await a.go("POST", "/api/orders", { items })).status, 200);
+  });
+  await test("paying: UPI only when set up, udhaar only for approved customers", async () => {
+    const items = [{ id: P[5].id, qty: 1 }];
+    assert.equal((await a.go("POST", "/api/orders", { items, pay: "upi" })).status, 400);
+    assert.equal((await admin.go("PUT", "/api/admin/shop", { upi: "not a upi" })).status, 400);
+    await admin.go("PUT", "/api/admin/shop", { upi: "shop@okaxis" });
+    assert.equal((await guest.go("GET", "/api/shop")).shop.upi, true);
+    const paid = await a.go("POST", "/api/orders", { items, pay: "upi" });
+    assert.equal(paid.upi, "shop@okaxis");
+    await admin.go("PUT", "/api/admin/orders/" + paid.order.no, { paid: true });
+    assert.equal((await a.go("GET", "/api/orders")).orders[0].paid, 1);
+    assert.equal((await a.go("POST", "/api/orders", { items, pay: "khata" })).status, 403);
+    assert.equal((await a.go("POST", "/api/orders", { items, pay: "free" })).status, 400);
+    const { customers } = await admin.go("GET", "/api/admin/customers?q=asha");
+    assert.equal(customers.length, 1);
+    assert.equal((await admin.go("PUT", "/api/admin/customers/" + customers[0].id, { khata: true, khata_link: "javascript:alert(1)" })).status, 400);
+    await admin.go("PUT", "/api/admin/customers/" + customers[0].id, { khata: true, khata_link: "https://khatabook.com/x" });
+    assert.equal((await a.go("GET", "/api/me")).user.khataLink, "https://khatabook.com/x");
+    assert.equal((await a.go("POST", "/api/orders", { items, pay: "khata" })).status, 200);
+    assert.equal((await b.go("GET", "/api/me")).user.khata, false);
+  });
+  await test("editing a price leaves the stock count alone", async () => {
+    const p = (await admin.go("GET", "/api/admin/all")).products[6];
+    await admin.go("PUT", "/api/admin/products/" + p.id, { ...p, stock: 9 });
+    assert.equal((await b.go("POST", "/api/orders", { items: [{ id: p.id, qty: 2 }] })).status, 200);
+    const { stock, ...old } = p;
+    await admin.go("PUT", "/api/admin/products/" + p.id, { ...old, mrp: 500 });
+    assert.equal(await stockOf(p.id), 7);
+  });
+  await test("sales report adds up and leaves out cancelled orders", async () => {
+    const live = (await admin.go("GET", "/api/admin/orders")).orders.filter((o) => o.status !== "cancelled");
+    for (const period of ["today", "week", "month"]) {
+      const r = await admin.go("GET", "/api/admin/report?period=" + period), want = live.reduce((s, o) => s + o.total, 0);
+      for (const list of [r.days, r.pays, r.top]) assert.equal(Math.round(list.reduce((s, x) => s + x.sales, 0)), Math.round(want));
+      assert.equal(r.days.reduce((s, x) => s + x.orders, 0), live.length);
+      assert.ok(r.cancelled >= 1);
+    }
+    assert.equal((await admin.go("GET", "/api/admin/latest")).no, live[0].no);
+  });
+  await test("new admin pages are closed to customers", async () => {
+    for (const [m, p] of [["GET", "report?period=today"], ["GET", "latest"], ["GET", "customers"], ["PUT", "customers/x"], ["PUT", "open"]])
+      assert.equal((await a.go(m, "/api/admin/" + p, m === "GET" ? undefined : {})).status, 401, p);
   });
   await test("PIN guessing is locked after 5 tries, even with the right PIN", async () => {
     const bad = new Browser(), rs = [];
