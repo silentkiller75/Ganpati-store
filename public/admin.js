@@ -48,12 +48,13 @@
     const changed = latest === null ? [] : edited.filter(([n, t]) => edits.get(n) !== t).map(([n]) => n);
     latest = no; edits = new Map(edited);
     if (!isNew && !changed.length) return;
+    kept.clear();
     ring();
     if (location.hash !== "#admin") return;
     message(isNew ? `New order: ${no}` : `Changed by the customer: order ${changed.join(", ")}`);
     await run(reload);
     if (data && tab === "orders" && !busy()) refreshOrders();
-    if (tab === "report") reportAgain?.();
+    reportAgain?.();
   };
   setInterval(check, 20000);
   // ---- order alerts: arrive even when this page is closed ----
@@ -158,6 +159,7 @@
     return { today: [t, t + 1], week: [t - 6, t + 1], days30: [t - 29, t + 1], month: [month(0), t + 1], last: [month(-1), month(0)], dates: [Date.parse(from) / 864e5, Date.parse(to) / 864e5 + 1] }[period];
   };
   const anyOrder = { period: "", from: "", to: "", time: "", pay: "" };
+  const kept = new Map(); // answers for the sales report
   let look = { ...anyOrder }, reportLook = { ...anyOrder, period: "week" };
 
   const login = (error = "") => {
@@ -226,7 +228,14 @@
       root.textContent = "";
       stopReport = window.salesReport(root, {
         PERIODS, TIMES, PAYS, span, iso, dayNo, rupees, art: (id) => { const p = data.products.find((x) => x.id === id); return p ? productArt(p) : ""; },
-        get: (path) => run(() => api("GET", path)),
+        // Reports read many orders, so an answer is kept until an order changes or 10 minutes pass.
+        get: async (path) => {
+          const k = kept.get(path);
+          if (k && Date.now() - k.at < 600000) return k.r;
+          const r = await run(() => api("GET", path));
+          if (r) kept.set(path, { at: Date.now(), r });
+          return r;
+        },
         excel: (filter, label) => run(() => excel(filter, label), "Made. Look in your Downloads."),
         keep: (l) => { reportLook = l; },
         onRefresh: (fn) => { reportAgain = fn; },
@@ -313,10 +322,10 @@
     const want = listing(), r = await run(() => api("GET", want));
     if (r && tab === "orders" && want === listing() && $("a-body")) { orders = timed(r.orders); ({ open, found, today: sold } = r); data.resting = r.resting; drawOrders(); }
   };
-  // New orders are noticed by check() above; this also picks up ones that customers cancel.
+  // New and changed orders are noticed by check() above. This only keeps the times and the open sign right.
   setInterval(() => {
-    if (data && tab === "orders" && location.hash === "#admin" && !document.hidden && orders.length <= 50 && !busy()) refreshOrders();
-  }, 60000);
+    if (data && tab === "orders" && location.hash === "#admin" && !document.hidden && orders.length <= 50 && !filtered() && !busy()) refreshOrders();
+  }, 300000);
 
   // ---- products ----
   const shown = () => {
@@ -417,6 +426,7 @@
     "cancel-order": async (b) => {
       if (!sure(b, "Tap again to cancel")) return;
       const no = +b.closest("[data-no]").dataset.no;
+      kept.clear();
       if (await run(async () => { await api("PUT", "/admin/orders/" + no, { status: "cancelled" }); await reload(); }, `Order ${no} cancelled`)) refreshOrders();
     },
     alerts: async (b) => {
@@ -505,14 +515,16 @@
     else if (t.dataset.u) savePerson(t);
     else if (t.dataset.o === "done") {
       const no = +t.closest("[data-no]").dataset.no, status = t.checked ? "done" : "new";
+      kept.clear();
       if (await run(() => api("PUT", "/admin/orders/" + no, { status }), t.checked ? `Order ${no} is paid` : `Order ${no} is not paid`)) {
-        const r = await run(() => api("GET", "/admin/orders?show=open&before=1")); // only the new amount to collect
+        const r = await run(() => api("GET", "/admin/orders?sum")); // only the new amount to collect
         if (r) open = r.open;
         orders.find((x) => x.no === no).status = status;
       }
       if (tab === "orders") drawOrders();
     } else if (t.type === "checkbox" && t.dataset.o) {
       const o = orders.find((x) => x.no === +t.closest("[data-no]").dataset.no), k = t.dataset.o;
+      kept.clear();
       if (await run(() => api("PUT", "/admin/orders/" + o.no, { [k]: t.checked }), `Order ${o.no} saved`)) o[k] = t.checked ? 1 : 0;
       if (tab === "orders") drawOrders();
     } else if (t.dataset.c === "name") { if (t.value.trim()) saveCat(t.closest("[data-id]").dataset.id, { name: t.value }); else screens.categories(); }

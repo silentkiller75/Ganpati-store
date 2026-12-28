@@ -569,18 +569,28 @@ const routes = {
     return reply({ ok: true });
   },
   "GET /api/admin/orders": async ({ env, url }) => {
-    const before = Number(url.searchParams.get("before")) || Number.MAX_SAFE_INTEGER;
-    const { shop } = await catalogue(env.DB), q = (url.searchParams.get("q") || "").trim().slice(0, 60), from = Number(url.searchParams.get("from")) || 0, to = Number(url.searchParams.get("to")) || 1e6;
+    const before = Number(url.searchParams.get("before")) || 0, day = (k) => Number(url.searchParams.get(k)) || 0;
+    const { shop } = await catalogue(env.DB), q = (url.searchParams.get("q") || "").trim().slice(0, 60), extra = filters(url).trim(), open = url.searchParams.get("show") === "open";
+    // Only the asked-for conditions go in, so the plain list reads its 50 newest orders and not the whole table.
+    // Order numbers rise with time, so days become a range of numbers, found through the index on created. The 50 is for orders that
+    // arrive together, whose numbers and times can be the other way round. The exact times are still checked.
+    const where = [], given = [], add = (sql, ...v) => { where.push(sql); given.push(...v); };
     // A short number is an order number, a longer one is part of a phone number, and anything else is a name.
-    const match = !q ? "?2 = ''" : /^\d{1,6}$/.test(q) ? "o.no = CAST(?2 AS INTEGER)" : /^[\d\s+-]+$/.test(q) ? "instr(o.phone, ?2)" : "instr(lower(o.name), lower(?2))";
-    const where = `${match} AND o.created >= ?3 AND o.created < ?4 ${filters(url)} ${url.searchParams.get("show") === "open" ? `AND o.${OPEN}` : ""}`;
-    const given = [/^[\d\s+-]+$/.test(q) ? q.replace(/\D/g, "").replace(/^(0|91)(?=\d{10}$)/, "") : q, from * DAY - IST, to * DAY - IST];
-    const [r, found, day, sum] = await env.DB.batch([env.DB.prepare(`SELECT o.no, o.name, o.phone, o.items, o.total, o.note, o.status, o.address, o.pay, o.paid, o.noted, o.edited, o.created, COALESCE(u.khata_link, '') AS khata_link, COALESCE(u.verified, 0) AS verified, COALESCE(u.blocked, 0) AS blocked
-      FROM orders o LEFT JOIN users u ON u.id = o.user_id WHERE o.no < ?1 AND ${where} ORDER BY o.no DESC LIMIT 50`).bind(before, ...given),
-      env.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN o.status <> 'cancelled' THEN o.total END), 0) AS total, COUNT(CASE WHEN o.status = 'cancelled' THEN 1 END) AS cancelled FROM orders o WHERE o.no < ?1 AND ${where}`).bind(Number.MAX_SAFE_INTEGER, ...given),
+    if (/^\d{1,6}$/.test(q)) add("o.no = ?", Number(q));
+    else if (/^[\d\s+-]+$/.test(q)) add("instr(o.phone, ?)", q.replace(/\D/g, "").replace(/^(0|91)(?=\d{10}$)/, ""));
+    else if (q) add("instr(lower(o.name), lower(?))", q);
+    if (day("from")) { const t = day("from") * DAY - IST; add("o.no >= (SELECT no FROM orders WHERE created >= ? ORDER BY created LIMIT 1) - 50 AND +o.created >= ?", t, t); }
+    if (day("to")) { const t = day("to") * DAY - IST; add("o.no <= (SELECT no FROM orders WHERE created < ? ORDER BY created DESC LIMIT 1) + 50 AND +o.created < ?", t, t); }
+    if (extra) add(extra.replace(/^AND /, ""));
+    if (open) add(`o.${OPEN}`);
+    const all = where.join(" AND "), list = env.DB.prepare(`SELECT o.no, o.name, o.phone, o.items, o.total, o.note, o.status, o.address, o.pay, o.paid, o.noted, o.edited, o.created, COALESCE(u.khata_link, '') AS khata_link, COALESCE(u.verified, 0) AS verified, COALESCE(u.blocked, 0) AS blocked
+      FROM orders o LEFT JOIN users u ON u.id = o.user_id ${all || before ? "WHERE" : ""} ${[all, before ? "o.no < ?" : ""].filter(Boolean).join(" AND ")} ORDER BY o.no DESC LIMIT 50`).bind(...given, ...(before ? [before] : []));
+    if (before) return reply({ orders: (await list.all()).results.map(orderOut(shop)) }); // older pages need no totals
+    const counted = all && !(open && where.length === 1); // the plain lists have their totals already
+    const [sum, sold, r, found] = await env.DB.batch([env.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN paid = 0 THEN total END), 0) AS owed FROM orders WHERE ${OPEN}`),
       env.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(total), 0) AS sales FROM orders WHERE created >= ? AND status <> 'cancelled'`).bind(today() * DAY - IST),
-      env.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN paid = 0 THEN total END), 0) AS owed FROM orders WHERE ${OPEN}`)]);
-    return reply({ orders: r.results.map(orderOut(shop)), open: sum.results[0], found: found.results[0], today: day.results[0], resting: resting(shop) });
+      ...(url.searchParams.has("sum") ? [] : [list]), ...(counted ? [env.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN o.status <> 'cancelled' THEN o.total END), 0) AS total, COUNT(CASE WHEN o.status = 'cancelled' THEN 1 END) AS cancelled FROM orders o WHERE ${all}`).bind(...given)] : [])]);
+    return reply({ orders: (r?.results || []).map(orderOut(shop)), open: sum.results[0], found: found?.results[0] || { n: 0, total: 0, cancelled: 0 }, today: sold.results[0], resting: resting(shop) });
   },
   "PUT /api/admin/orders/:id": async ({ env, body, id }) => {
     const no = Number(id);

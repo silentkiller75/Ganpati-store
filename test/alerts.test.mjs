@@ -130,6 +130,18 @@ await test("report puts each order in the right Indian day and hour", async () =
   assert.equal(sales(all), 1023);
   assert.deepEqual(all.hours.map((h) => h.hour), [0, 5, 6, 11, 12, 16, 17, 20, 21, 23]);
   assert.deepEqual(await Promise.all(["morning", "afternoon", "evening", "night"].map(async (t) => sales(await get("&time=" + t)))), [12, 48, 192, 771]);
+  // The orders list agrees, for whole days and page by page.
+  const list = async (q) => (await go("owner", "GET", "/api/admin/orders?" + q)), one = `from=${day}&to=${day + 1}`;
+  assert.deepEqual((await list(one)).found, { n: 10, total: 1023, cancelled: 0 });
+  assert.deepEqual((await list(one + "&time=evening")).orders.map((o) => o.total), [128, 64]);
+  for (const q of [`from=${day - 9}&to=${day}`, `from=${day + 1}&to=${day + 2}`, "from=99999", "to=1"]) assert.equal((await list(q)).orders.length, 0, q);
+  const { orders } = await list(one), rest = await list(`${one}&before=${orders[3].no}`);
+  assert.deepEqual(rest.orders.map((o) => o.no), orders.slice(4).map((o) => o.no));
+  const at = (day + 5) * 86400; // two orders arriving together, the later number with the earlier time
+  for (const t of [at + 9, at + 7]) db.run("INSERT INTO orders (user_id, name, phone, items, total, created) VALUES ('x', 'X', '', '[]', 1, ?)", [t]);
+  assert.equal((await list(`from=${day + 5}&to=${day + 6}`)).orders.length, 2);
+  assert.equal((await list("sum")).orders.length, 0);
+  assert.ok((await list("sum")).open.n > 0);
   assert.equal(sales(await go("owner", "GET", `/api/admin/report?from=${day + 1}&to=${day + 2}`)), 0);
   assert.equal((await go("owner", "GET", `/api/admin/report?from=${day + 1}&to=${day + 2}`)).before.sales, 1023);
 });

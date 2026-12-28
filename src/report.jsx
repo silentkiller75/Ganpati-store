@@ -95,11 +95,11 @@ function Result({ r, kit, onPick }) {
 function Report({ kit, start }) {
   const { PERIODS, TIMES, PAYS, span, get } = kit;
   const [look, setLook] = useState(start), [zoom, setZoom] = useState(null), [again, setAgain] = useState(0);
-  const [most, setMost] = useState(null), [r, setR] = useState(null), [state, setState] = useState("loading"), [making, setMaking] = useState(false);
+  const [most, setMost] = useState(null), [news, setNews] = useState(false), [r, setR] = useState(null), [state, setState] = useState("loading"), [making, setMaking] = useState(false);
   const [from, to] = zoom ? [zoom.from, zoom.to] : span(look), valid = from < to, filter = `from=${from}&to=${to}&time=${look.time}&pay=${look.pay}`;
   const change = (x) => { setZoom(null); setLook({ ...look, ...x }); };
   useEffect(() => { kit.keep(look); }, [look]);
-  useEffect(() => { kit.onRefresh(() => setAgain((n) => n + 1)); }, []);
+  useEffect(() => { kit.onRefresh(() => setNews(true)); }, []);
   useEffect(() => { let live = true; get("/admin/most").then((x) => { if (live && x) setMost(x); }); return () => { live = false; }; }, [again]);
   // "live" drops an answer that arrives after the owner has already chosen something else.
   useEffect(() => {
@@ -113,6 +113,7 @@ function Report({ kit, start }) {
   const date = (k, label) => <label>{label}<input type="date" value={look[k]} max={kit.iso(kit.dayNo())} onChange={(e) => change({ [k]: e.target.value })} /></label>;
   const pick = (k, label, any, options) => <label>{label}<select value={look[k]} onChange={(e) => change({ [k]: e.target.value })}><option value="">{any}</option>{Object.entries(options).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>;
   return <>
+    {news && <p className="notice r-zoom" role="status"><span>New orders have come in.</span><button type="button" className="btn" onClick={() => { setNews(false); setAgain(again + 1); }}>Update the report</button></p>}
     <Most most={most} art={kit.art} />
     <section><h2 className="r-title">Your sales</h2>
       <Choice options={PERIODS} value={look.period} onPick={period} label="Period" />
