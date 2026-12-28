@@ -1,7 +1,7 @@
 const $ = (id) => document.getElementById(id);
 const KEY = "ganpati-cart-2";
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
-let DB = { shop: {}, categories: [], products: [] }, byId = new Map(), user = null, justPlaced = null, afterLogin = "", upi = "", orders = [], cartNews = "", editing = null, moreOrders = false, sent = null;
+let DB = { shop: {}, categories: [], products: [] }, byId = new Map(), user = null, justPlaced = null, afterLogin = "", upi = "", orders = [], cartNews = "", editing = null, moreOrders = false, sent = null, query = "";
 
 // Every request to our server goes through here. Errors come back as readable messages.
 async function api(method, path, body) {
@@ -66,7 +66,7 @@ const notices = (page) => (DB.shop.closed ? `<p class="notice shut" id="closed">
   + (editing && page !== "cart" ? `<p class="notice" id="editing">You are changing order ${editing.no}. <a href="#cart">See it and save</a></p>` : "");
 // Grey shapes shown while a page loads.
 const skeleton = (page) => `<div class="skeleton" aria-hidden="true"><i class="s-title"></i>${["orders", "cart", "account"].includes(page) ? `<ul class="orders">${`<li class="order"><i></i><i></i><i></i></li>`.repeat(2)}</ul>`
-  : page && page !== "store" ? `<ul class="cards">${`<li class="card"><i class="s-pic"></i><i></i><i></i></li>`.repeat(8)}</ul>` : `<ul class="cats">${`<li><i class="tile"></i><i></i></li>`.repeat(16)}</ul>`}</div><p class="sr" role="status">Loading</p>`;
+  : page && page !== "store" ? `<ul class="cards">${`<li class="card"><i class="s-pic"></i><i></i><i></i></li>`.repeat(8)}</ul>` : `<section class="hero"></section>${toran()}<ul class="cats">${`<li><i class="tile"></i><i></i></li>`.repeat(16)}</ul>`}</div><p class="sr" role="status">Loading</p>`;
 
 const count = () => [...cart.values()].reduce((a, b) => a + b, 0);
 const total = () => [...cart].reduce((sum, [id, q]) => sum + byId.get(id).price * q, 0);
@@ -76,18 +76,19 @@ const saved = () => [...cart].reduce((sum, [id, q]) => sum + (byId.get(id).mrp -
 const control = (p) => {
   const n = esc(p.name), q = cart.get(p.id);
   if (p.stock === "out") return `<button type="button" class="want" data-act="want" data-p="${p.id}" aria-pressed="${wanted.has(p.id)}" aria-label="I want ${n}">${wanted.has(p.id) ? "Asked for" : "I want this"}</button>`;
-  if (!q) return `<button type="button" class="add" data-act="add" data-p="${p.id}" aria-label="Add ${n}">Add +</button>`;
+  if (!q) return `<button type="button" class="add" data-act="add" data-p="${p.id}" aria-label="Add ${n}">Add</button>`;
   return `<div class="step"><button type="button" data-act="less" data-p="${p.id}" aria-label="One less ${n}">−</button><b>${q}</b><button type="button" data-act="add" data-p="${p.id}" aria-label="One more ${n}" ${q >= p.max ? "disabled" : ""}>+</button></div>`;
 };
 const STOCK = { in: ["ok", "Available"], low: ["low", "Only a few left"], out: ["low", "Out of stock"] };
 const price = (p) => `${rupees(p.price)}${p.mrp > p.price ? ` <s><span class="sr">MRP </span>${rupees(p.mrp)}</s>` : ""}`;
-const card = (p) => `<li class="card${p.stock === "out" ? " out" : ""}" data-card="p-${p.id}">${p.mrp > p.price ? `<span class="off">${rupees(p.mrp - p.price)} off</span>` : ""}<div class="pic">${productArt(p)}</div>
-    <h3>${esc(p.name)}</h3><p class="hi" lang="hi">${esc(p.hi)}</p><p class="size">${esc(p.size)}</p>
-    <p class="price">${price(p)}</p><p class="${STOCK[p.stock][0]}">${STOCK[p.stock][1]}</p><div class="ctl" data-ctl="${p.id}">${control(p)}</div></li>`;
+const tint = (p) => esc(DB.categories.find((c) => c.id === p.cat)?.tint || "#eef1f4");
+// The name is the button, and it covers the whole card, so a tap anywhere but on Add opens the product.
+const card = (p) => `<li class="card${p.stock === "out" ? " out" : ""}" data-card="p-${p.id}" style="--tint:${tint(p)}"><div class="shelf"><div class="pic">${productArt(p)}</div>${p.mrp > p.price ? `<span class="off">${rupees(p.mrp - p.price)} off</span>` : ""}<div class="ctl" data-ctl="${p.id}">${control(p)}</div></div>
+    <p class="price">${price(p)}</p><h3><button type="button" data-act="open" data-p="${p.id}">${esc(p.name)}</button></h3><p class="hi" lang="hi">${esc(p.hi)}</p><p class="size">${esc(p.size)}</p>${p.stock === "in" ? "" : `<p class="low">${STOCK[p.stock][1]}</p>`}</li>`;
 const grid = (list) => `<ul class="cards">${list.map(card).join("")}</ul>`;
 // Sorting and filters above a list of products. They start fresh on every page.
 let sift = { sort: "", offer: false, stock: false }, listed = [];
-const SORTS = { "": "Shop order", low: "Price: low to high", high: "Price: high to low", off: "Biggest saving" };
+const SORTS = { "": "Usual order", low: "Price: low to high", high: "Price: high to low", off: "Biggest saving" };
 const sifted = () => {
   const by = { low: (a, b) => a.price - b.price, high: (a, b) => b.price - a.price, off: (a, b) => b.mrp - b.price - (a.mrp - a.price) }[sift.sort];
   const list = listed.filter((p) => (!sift.offer || p.mrp > p.price) && (!sift.stock || p.stock !== "out"));
@@ -108,24 +109,156 @@ function resift() {
   name();
   document.startViewTransition(() => { draw(); name(); }).finished.finally(() => { for (const c of document.querySelectorAll("[data-card]")) c.style.viewTransitionName = ""; });
 }
-const back = `<a class="back" href="#store"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>All categories</a>`;
+const known = (ids) => (ids || []).map((id) => byId.get(id)).filter((p) => p && p.stock !== "out");
+const onOffer = () => DB.products.filter((p) => p.mrp > p.price && p.stock !== "out").sort((a, b) => b.mrp - b.price - (a.mrp - a.price));
+const shelf = (title, list, link = "") => (list.length ? `<section class="row-of"><div class="head"><h2>${title}</h2>${link}</div><ul class="cards row" tabindex="0" aria-label="${title}">${list.slice(0, 12).map(card).join("")}</ul></section>` : "");
+// The offer area on the home page: the owner's own words, or else the biggest discount in the store.
+const hero = () => {
+  const { banner, banner_note: small, banner_to: to } = DB.shop, offers = onOffer(), c = DB.categories.find((x) => x.id === to);
+  const most = Math.max(0, ...offers.map((p) => Math.round((1 - p.price / p.mrp) * 100)));
+  const words = banner ? esc(banner) : !offers.length ? "Groceries from the shop to your door" : offers.length === 1 ? `${rupees(offers[0].mrp - offers[0].price)} off ${esc(offers[0].name)}` : `Up to ${most}% off on ${offers.length} products`;
+  const button = c && banner ? `<a class="go" href="#${c.id}">Shop now</a>` : offers.length && (!banner || to === "offers") ? `<a class="go" href="#offers">See the offers</a>` : "";
+  const list = c && banner ? inCat(c.id) : offers.length > 1 ? offers : known(DB.shop.best).length > 4 ? known(DB.shop.best) : DB.categories.slice(0, 5).flatMap((x) => inCat(x.id).slice(0, 1));
+  const photos = list.filter((p) => p.image).slice(0, 3), drawn = list.filter((p) => !p.image).slice(0, 5);
+  return `<section class="hero"><div><h1>${words}</h1><p>${banner && small ? esc(small) : `Pay cash${DB.shop.upi ? " or UPI" : ""}. We deliver, or you collect.`}</p>${button}</div>
+    <div class="hero-pic">${photos.length > 2 || !drawn.length ? `<div class="fan">${photos.map(productArt).join("")}</div>` : categoryArt({}, drawn)}</div></section>${toran()}`;
+};
+const home = () => `${hero()}${notices("store")}${shelf("Buy again", known(user?.again))}${shelf("Best sellers", known(DB.shop.best).length > 3 ? known(DB.shop.best) : [])}
+  <h2>Shop by category</h2><ul class="cats">${DB.categories.filter((c) => inCat(c.id).length).map((c) =>
+  `<li><a href="#${c.id}"><span class="tile" style="--tint:${esc(c.tint)}">${categoryArt(c, inCat(c.id))}</span>${esc(c.name)}</a></li>`).join("")}</ul>
+  ${shelf("On offer", onOffer(), `<a href="#offers">See all</a>`)}${installPanel()}`;
+// Every category page has the others one tap away.
+const rail = (id) => `<nav class="rail" aria-label="Categories"><a href="#store">All</a>${onOffer().length ? `<a href="#offers" ${id === "offers" ? `aria-current="page"` : ""}>Offers</a>` : ""}${DB.categories.filter((c) => inCat(c.id).length).map((c) => `<a href="#${c.id}" ${c.id === id ? `aria-current="page"` : ""}>${esc(c.name)}</a>`).join("")}</nav>`;
+const category = (c) => `${rail(c.id)}<h1>${esc(c.name)}</h1>${products(inCat(c.id))}`;
+const offersPage = () => `${rail("offers")}<h1>On offer</h1>${products(onOffer())}`;
 
-// What this customer buys most often. The server works it out from their own orders.
-const usual = () => {
-  const list = (user?.again || []).map((id) => byId.get(id)).filter((p) => p && p.stock !== "out");
-  return list.length ? `<section class="usual"><h2>Buy again</h2><ul class="cards row" tabindex="0" aria-label="Buy again">${list.map(card).join("")}</ul></section>` : "";
+// ---- search ----
+// How many letters differ between two words, so that "biscut" still finds biscuits.
+const apart = (a, b) => {
+  let row = [...Array(b.length + 1).keys()];
+  for (let i = 1; i <= a.length; i++) row = row.reduce((out, up, j) => { out.push(j ? Math.min(up + 1, out[j - 1] + 1, row[j - 1] + (a[i - 1] !== b[j - 1])) : i); return out; }, []);
+  return row[b.length];
 };
-const home = () => `${usual()}<h1>Shop by category</h1><ul class="cats">${DB.categories.filter((c) => inCat(c.id).length).map((c) =>
-  `<li><a href="#${c.id}"><span class="tile" style="background:${esc(c.tint)}">${categoryArt(c, inCat(c.id))}</span>${esc(c.name)}</a></li>`).join("")}</ul>${installPanel()}`;
-const category = (c) => `${back}<h1>${esc(c.name)}</h1>${products(inCat(c.id))}`;
-const results = (q) => {
+const match = (q) => {
   const words = q.toLowerCase().split(/\s+/), catName = Object.fromEntries(DB.categories.map((c) => [c.id, c.name]));
-  const hits = DB.products.filter((p) => {
-    const hay = `${p.name} ${p.hi} ${catName[p.cat]} ${p.art?.[3] || ""}`.toLowerCase();
-    return words.every((w) => hay.includes(w));
-  });
-  return `<h1>Results for “${esc(q)}”</h1>${hits.length ? products(hits) : `<p class="sub">Nothing matches. Try another word, or write what you need in the cart note.</p>`}`;
+  const all = DB.products.map((p) => ({ p, hay: `${p.name} ${p.hi} ${catName[p.cat]} ${p.art?.[3] || ""}`.toLowerCase() }));
+  const near = (w, hay) => hay.includes(w) || (w.length > 3 && hay.split(/[^\p{L}\p{M}\p{N}]+/u).some((h) => h[0] === w[0] && Math.min(apart(w, h), apart(w, h.slice(0, w.length)), apart(w, h.slice(0, w.length + 1))) <= (w.length > 5 ? 2 : 1)));
+  let hits = all.filter(({ hay }) => words.every((w) => hay.includes(w)));
+  const close = !hits.length;
+  if (close) hits = all.filter(({ hay }) => words.every((w) => near(w, hay)));
+  // Names that start with the word come first, and things that are out of stock come last.
+  const rank = ({ p, hay }) => (p.stock === "out" ? 4 : 0) + (hay.startsWith(words[0]) ? 0 : ` ${p.name.toLowerCase()}`.includes(" " + words[0]) ? 1 : 2);
+  return { close, list: hits.sort((a, b) => rank(a) - rank(b)).map((x) => x.p) };
 };
+const results = (q) => {
+  const { close, list } = match(q);
+  return `<h1>${list.length ? "Results for" : "Nothing for"} “${esc(q)}”</h1>${!list.length ? `<p class="sub">Try another word, or write what you need in the cart note.</p>` : `${close ? `<p class="sub">No exact match. These are close.</p>` : ""}${products(list)}`}`;
+};
+// Suggestions under the search box while typing, and the last few searches before that.
+const FINDS = "ganpati-finds", tips = $("suggest");
+const finds = () => { try { return JSON.parse(localStorage.getItem(FINDS)) || []; } catch { return []; } };
+const keepFinds = (list) => { try { localStorage.setItem(FINDS, JSON.stringify(list.slice(0, 5))); } catch {} };
+const remember = (q) => { if (q.length > 1) keepFinds([q, ...finds().filter((x) => x.toLowerCase() !== q.toLowerCase())]); };
+function suggest() {
+  const q = $("search").value.trim();
+  if (!DB.products.length) return;
+  if (!q) {
+    tips.innerHTML = finds().length ? `<h2>You searched for</h2><p class="chips">${finds().map((x) => `<button type="button" class="chip" data-find="${esc(x)}">${esc(x)}</button>`).join("")}</p>` : "";
+  } else {
+    const { close, list } = match(q), low = q.toLowerCase(), cats = DB.categories.filter((c) => inCat(c.id).length && c.name.toLowerCase().split(/[^\p{L}\p{M}]+/u).some((w) => w.startsWith(low))).slice(0, 2);
+    tips.innerHTML = (cats.length ? `<p class="chips">${cats.map((c) => `<a class="chip" href="#${c.id}">${esc(c.name)}</a>`).join("")}</p>` : "") + (close && list.length ? `<h2>Did you mean</h2>` : "")
+      + `<ul class="lines">${list.slice(0, 6).map((p) => `<li data-card="s-${p.id}"><div class="thumb">${productArt(p)}</div><div class="what"><h3><button type="button" data-act="open" data-p="${p.id}">${esc(p.name)}</button></h3><p>${[p.size, rupees(p.price)].filter(Boolean).map(esc).join(", ")}</p></div><div class="ctl" data-ctl="${p.id}">${control(p)}</div></li>`).join("")}</ul>`
+      + (list.length > 6 ? `<button type="button" class="more" data-find="${esc(q)}">See all ${list.length} results</button>` : list.length ? "" : `<p class="none">Nothing for “${esc(q)}”. Try another word.</p>`);
+    $("live").textContent = list.length ? things(list.length) + " found" : "Nothing found";
+  }
+  tips.hidden = !tips.innerHTML;
+}
+const seeAll = (q) => { if (!q) return; query = q; if (match(q).list.length) remember(q); $("search").blur(); goTo("find"); };
+let typed;
+$("search").addEventListener("input", () => { clearTimeout(typed); typed = setTimeout(suggest, 120); });
+$("search").addEventListener("focus", suggest);
+$("finder").addEventListener("submit", (e) => { e.preventDefault(); clearTimeout(typed); seeAll($("search").value.trim()); });
+tips.addEventListener("click", (e) => { const f = e.target.closest("[data-find]"); if (f) seeAll(f.dataset.find); else if (e.target.closest("[data-act=open], a")) remember($("search").value.trim()); });
+$("finder").addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !tips.hidden) { e.preventDefault(); $("search").focus(); tips.hidden = true; }
+  if (!["ArrowDown", "ArrowUp"].includes(e.key) || tips.hidden) return;
+  const list = [$("search"), ...tips.querySelectorAll(".chip, h3 button, .more")], i = list.indexOf(document.activeElement);
+  e.preventDefault();
+  list[(i + (e.key === "ArrowDown" ? 1 : -1) + list.length) % list.length].focus();
+});
+$("finder").addEventListener("focusout", (e) => { if (e.relatedTarget && !$("finder").contains(e.relatedTarget) && !sheet.contains(e.relatedTarget)) tips.hidden = true; });
+document.addEventListener("pointerdown", (e) => { if (!sheet.open && !$("finder").contains(e.target)) tips.hidden = true; });
+
+// ---- the sheet: a product, or the cart, sliding up over the page. The phone's back button closes it. ----
+const sheet = $("sheet");
+let showing = null;
+// "₹27.50 for 100 g", from the pack size, so packs can be compared.
+const rate = (p) => {
+  const m = /^([\d.]+)\s*(kg|g|ml|l|litres?|liters?)$/i.exec(p.size.trim()), big = m && /^(kg|l)/i.test(m[2]), n = m ? m[1] * (big ? 1000 : 1) : 0;
+  if (!n) return "";
+  const [per, words] = n >= 1000 ? [1000, /g$/i.test(m[2]) ? "1 kg" : "1 litre"] : [100, /g$/i.test(m[2]) ? "100 g" : "100 ml"];
+  return n === per ? "" : `${rupees(Math.round((p.price / n) * per * 100) / 100)} for ${words}`;
+};
+const alike = (p) => {
+  const words = new Set(p.name.toLowerCase().split(/[^\p{L}\p{N}]+/u)), score = (x) => x.name.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => words.has(w)).length + (x.art?.[0] === p.art?.[0] ? 1 : 0);
+  return inCat(p.cat).filter((x) => x !== p && x.stock !== "out").sort((a, b) => score(b) - score(a) || Math.abs(a.price - p.price) - Math.abs(b.price - p.price)).slice(0, 8);
+};
+const productSheet = (p) => {
+  const c = DB.categories.find((x) => x.id === p.cat), facts = [["Pack", esc(p.size)], ["Works out to", rate(p)], ["In the shop", `<span class="${STOCK[p.stock][0]}">${STOCK[p.stock][1]}</span>`]];
+  return `<div class="s-main two" data-card="b-${p.id}" style="--tint:${tint(p)}"><div class="shelf"><div class="pic">${productArt(p)}</div></div><div><h2>${esc(p.name)}</h2><p class="hi" lang="hi">${esc(p.hi)}</p>
+    <p class="price">${price(p)}${p.mrp > p.price ? ` <span class="off">${rupees(p.mrp - p.price)} off</span>` : ""}</p>
+    <dl class="how">${facts.filter((f) => f[1]).map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl></div>
+    ${shelf("More like this", alike(p), c ? `<a href="#${c.id}">All ${esc(c.name)}</a>` : "")}</div>
+    <div class="s-foot"><div class="ctl" data-ctl="${p.id}">${control(p)}</div><a class="go plain" href="#cart" id="s-cart"></a></div>`;
+};
+const cartSheet = () => `<div class="s-main"><h2>Your cart</h2><ul class="lines">${lines()}</ul></div>
+  <div class="s-foot stack"><p class="total"><span>Total</span><b>${rupees(total())}</b></p>${saved() > 0 ? `<p class="ok">You save ${rupees(saved())}</p>` : ""}<a class="go" href="#cart">Go to checkout</a></div>`;
+function drawSheet() {
+  const p = byId.get(showing.id), at = sheet.querySelector(".s-main")?.scrollTop || 0;
+  sheet.className = showing.cart ? "is-cart" : "";
+  sheet.setAttribute("aria-label", showing.cart ? "Your cart" : p.name);
+  sheet.innerHTML = `<div class="grab"></div><button type="button" class="close" data-close aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>${showing.cart ? cartSheet() : productSheet(p)}<p class="sr" role="status"></p>`;
+  if (showing.cart) sheet.querySelector(".s-main").scrollTop = at;
+  badge();
+}
+function openSheet(next) {
+  if (!showing) try { history.pushState({ sheet: 1 }, ""); } catch {}
+  showing = next;
+  drawSheet();
+  if (!sheet.open) sheet.showModal();
+}
+const shut = () => { showing = null; sheet.close(); };
+const closeSheet = () => (history.state?.sheet ? history.back() : shut());
+addEventListener("popstate", () => { if (showing) shut(); });
+sheet.addEventListener("cancel", (e) => { e.preventDefault(); closeSheet(); });
+sheet.addEventListener("click", (e) => {
+  if (e.target === sheet || e.target.closest("[data-close]")) return closeSheet();
+  const a = e.target.closest("a[href]");
+  if (!a) return;
+  // The page takes the sheet's place in the history, so "back" returns to where the sheet was opened.
+  e.preventDefault(); e.stopPropagation();
+  const mine = history.state?.sheet;
+  if (a.hash === location.hash) return closeSheet();
+  shut();
+  mine ? location.replace(a.hash) : (location.hash = a.hash);
+});
+// On a phone the sheet can be pulled down to close it.
+let pull = null;
+sheet.addEventListener("pointerdown", (e) => { if (e.target.closest(".grab")) { pull = e.clientY; e.target.setPointerCapture(e.pointerId); } });
+sheet.addEventListener("pointermove", (e) => { if (pull !== null) { sheet.style.transition = "none"; sheet.style.transform = `translateY(${Math.max(0, e.clientY - pull)}px)`; } });
+for (const end of ["pointerup", "pointercancel"]) sheet.addEventListener(end, (e) => { if (pull === null) return; const far = e.clientY - pull; pull = null; sheet.style.transition = sheet.style.transform = ""; if (far > 80) closeSheet(); });
+
+// A copy of the picture flies into the cart.
+function fly(from) {
+  const to = [$("cartbar"), $("badge")].find((x) => x.getClientRects().length);
+  if (calm.matches || !from || !to || sheet.open) return;
+  const a = from.getBoundingClientRect(), b = to.getBoundingClientRect(), c = from.cloneNode(true), x = b.left + Math.min(b.width / 2, 60) - a.left - a.width / 2, y = b.top + b.height / 2 - a.top - a.height / 2;
+  c.removeAttribute("loading");
+  c.classList.add("fly");
+  Object.assign(c.style, { left: a.left + "px", top: a.top + "px", width: a.width + "px", height: a.height + "px" });
+  document.body.append(c);
+  c.animate([{ transform: "none" }, { transform: `translate(${x * 0.4}px,${Math.min(y * 0.3, 0) - 40}px) scale(.7)`, offset: 0.35 }, { transform: `translate(${x}px,${y}px) scale(.12)`, opacity: 0.5 }], { duration: 520, easing: "ease-in-out" }).finished.finally(() => c.remove());
+}
 
 // ---- cart and orders ----
 const forDelivery = (o) => o.address !== ""; // "" means the customer collects it
@@ -148,17 +281,18 @@ const checkout = () => `<fieldset><legend>How do you want it?</legend>${radio("d
   ${deliver ? `<label for="address">Delivery address</label><textarea id="address" rows="3" maxlength="300" autocomplete="street-address" placeholder="House, street, area, landmark">${esc(address)}</textarea>` : ""}
   <fieldset><legend>How will you pay?</legend>${payChoices().map((k) => radio("pay", k, payChoices().includes(pay) ? pay : "cod", k === "cod" && !deliver ? "Cash at the shop" : PAY[k],
     { cod: "", upi: "Pay with any UPI app right after you order.", khata: "Added to your account with the shop." }[k])).join("")}</fieldset>`;
+const lines = () => [...cart.keys(), ...wanted].map((id) => {
+  const p = byId.get(id), q = cart.get(id);
+  return `<li data-card="c-${id}"><div class="thumb">${productArt(p)}</div><div class="what"><h3>${esc(p.name)}</h3><p>${esc(p.size)}${p.size ? ", " : ""}${q ? rupees(p.price) + " each" : "out of stock"}</p></div>
+      <div class="ctl">${control(p)}</div><b class="sum">${q ? rupees(p.price * q) : ""}</b></li>`;
+}).join("");
 const cartPage = () => {
   const news = cartNews ? `<p class="notice" role="status">${esc(cartNews)}</p>` : "";
   cartNews = "";
   const title = editing ? `Change order ${editing.no}` : "Your cart", keep = `<p class="links"><button type="button" data-act="keep">Keep the order as it was</button></p>`;
   if (editing && !cart.size) return `<h1>${title}</h1>${news}<div class="empty"><p>An order needs at least one item. To cancel it, message the shop.</p><a class="go" href="#store">Browse the store</a>${keep}</div>`;
   if (!cart.size && !wanted.size) return `<h1>Your cart</h1>${news}<div class="empty"><p>Your cart is empty.</p><a class="go" href="#store">Browse the store</a></div>`;
-  return `<h1>${title}</h1>${news}<div class="cart"><ul class="lines">${[...cart.keys(), ...wanted].map((id) => {
-    const p = byId.get(id), q = cart.get(id);
-    return `<li><div class="thumb">${productArt(p)}</div><div class="what"><h2>${esc(p.name)}</h2><p>${esc(p.size)}${p.size ? ", " : ""}${q ? rupees(p.price) + " each" : "out of stock"}</p></div>
-      <div class="ctl">${control(p)}</div><b class="sum">${q ? rupees(p.price * q) : ""}</b></li>`;
-  }).join("")}</ul>
+  return `<h1>${title}</h1>${news}<div class="cart"><ul class="lines">${lines()}</ul>
   <aside class="bill"><p class="total"><span>Total</span><b>${rupees(total())}</b></p>${deliveryLine({ address: deliver ? null : "" })}${saved() > 0 ? `<p class="ok">You save ${rupees(saved())}</p>` : ""}
     ${checkout()}
     <label for="note">Anything else?</label><textarea id="note" rows="3" maxlength="300" placeholder="A brand, a size, something not listed">${esc(note)}</textarea>
@@ -223,7 +357,7 @@ const offered = () => { try { return JSON.parse(localStorage.getItem(OFFER)) || 
 const closeOffer = (x) => { $("getapp").hidden = true; try { localStorage.setItem(OFFER, JSON.stringify({ ...offered(), ...x })); } catch {} };
 const inOtherApp = /FBAN|FBAV|Instagram/.test(navigator.userAgent); // these can't add to the home screen
 function offerApp() {
-  const o = offered(), page = location.hash.slice(1), calmPage = !["cart", "account", "admin"].includes(page) && !justPlaced && !$("pay").open && !document.activeElement?.matches("input, textarea, select");
+  const o = offered(), page = location.hash.slice(1), calmPage = !["cart", "account", "admin"].includes(page) && !justPlaced && !$("pay").open && !sheet.open && !document.activeElement?.matches("input, textarea, select");
   if (installed() || !document.querySelector("link[rel=manifest]") || !$("getapp").hidden || !calmPage || document.hidden || Date.now() < (o.next || 0)) return;
   if (!installer && !(isApple && !inOtherApp && !o.have && !user?.app)) return;
   $("getapp").innerHTML = `<img src="icons/192.png" width="56" height="56" alt=""><div><h2>Get the Ganpati Mart app</h2><p>${installer ? "Opens in one tap. Free, and takes almost no space." : "Tap the Share button, then <b>Add to Home Screen</b>. It's free."}</p></div>
@@ -255,23 +389,25 @@ const showUser = () => { $("who").textContent = user ? "Account" : "Log in"; };
 // ---- showing pages ----
 let turn = 0;
 async function render() {
-  const mine = ++turn, page = location.hash.slice(1), q = $("search").value.trim();
+  const mine = ++turn, page = location.hash.slice(1), q = page === "find" ? query : "";
   document.body.classList.toggle("is-admin", page === "admin");
   // The owner can put admin on the home screen as its own app. iPhones allow order alerts only there.
   const app = document.querySelector("link[rel=manifest]"), file = page === "admin" ? "admin.webmanifest" : "app.webmanifest";
   if (app && app.getAttribute("href") !== file) app.href = file;
   if (page === "admin") return openAdmin();
   const c = DB.categories.find((x) => x.id === page);
-  const nav = q ? "store" : ["cart", "orders", "account"].includes(page) ? page : "store";
+  const nav = ["cart", "orders", "account"].includes(page) ? page : "store";
   let html;
   try {
-    html = q ? results(q) : page === "cart" ? cartPage() : page === "orders" ? await ordersPage() : page === "account" ? accountPage() : c ? category(c) : home();
+    html = q ? results(q) : page === "offers" && onOffer().length ? offersPage() : page === "cart" ? cartPage() : page === "orders" ? await ordersPage() : page === "account" ? accountPage() : c ? category(c) : home();
   } catch (e) {
     if (e.status === 401) { user = null; showUser(); html = needLogin("orders"); } else html = `<div class="empty"><p>${esc(e.message)}</p><button type="button" class="go" data-act="retry">Try again</button></div>`;
   }
   if (mine !== turn) return; // the visitor has already moved on
-  $("view").innerHTML = notices(page) + html;
-  document.title = `${q ? "Search" : { cart: "Your cart", orders: "Your orders", account: "Account" }[page] || c?.name || "Shop groceries"} | Ganpati Mart`;
+  $("view").innerHTML = html.startsWith(`<section class="hero"`) ? html : notices(page) + html;
+  const here = $("view").querySelector(".rail [aria-current]");
+  if (here) here.parentElement.scrollLeft = here.offsetLeft - (here.parentElement.clientWidth - here.offsetWidth) / 2;
+  document.title = `${q ? "Search" : { cart: "Your cart", orders: "Your orders", account: "Account", offers: "Offers" }[page] || c?.name || "Shop groceries"} | Ganpati Mart`;
   document.querySelectorAll("[data-nav]").forEach((a) => a.dataset.nav === nav ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
   badge();
 }
@@ -280,8 +416,10 @@ function badge() {
   if (n > Number($("badge").textContent) && !calm.matches) $("badge").animate([{ transform: "scale(1)" }, { transform: "scale(1.45)" }, { transform: "scale(1)" }], { duration: 260, easing: "ease-out" });
   $("badge").hidden = !n;
   $("badge").textContent = n;
-  bar.hidden = !n || (["cart", "orders", "account", "admin"].includes(page) && !$("search").value.trim());
+  bar.hidden = !n || ["cart", "orders", "account", "admin"].includes(page);
   bar.firstElementChild.textContent = `${things(n)}, ${rupees(n ? total() : 0)}`;
+  const inSheet = $("s-cart");
+  if (inSheet) { inSheet.hidden = !n; inSheet.textContent = `View cart (${n})`; }
 }
 function openAdmin() {
   document.title = "Admin | Ganpati Mart";
@@ -364,29 +502,37 @@ const actions = {
   async install() { const p = installer; installer = null; await p.prompt(); render(); },
   async logout() { await api("POST", "/logout", {}); signedOut(); },
 };
-function signedOut() { user = null; editing = null; justPlaced = null; sent = null; mode = "login"; deliver = true; address = ""; pay = "cod"; upi = ""; orders = []; emptyCart(); showUser(); goTo("store"); }
+function signedOut() { user = null; editing = null; justPlaced = null; sent = null; mode = "login"; deliver = true; address = ""; pay = "cod"; upi = ""; orders = []; emptyCart(); keepFinds([]); showUser(); goTo("store"); }
 const markApp = () => { if (installed() && user && !user.app) api("POST", "/app", {}).then(() => { if (user) user.app = true; }).catch(() => {}); };
 const useAddress = () => { if (!address && user?.address) { address = user.address; save(); } };
 
-$("view").addEventListener("click", async (e) => {
-  const b = e.target.closest("[data-act]");
+const press = async (e) => {
+  const b = e.target.closest("[data-act]"), area = e.currentTarget;
   if (!b || document.body.classList.contains("is-admin")) return;
   const { act, p: id } = b.dataset;
+  if (act === "open") return openSheet({ id });
   if (actions[act]) { try { await actions[act](b); } catch (err) { b.textContent = err.message; } return; }
   const p = byId.get(id);
   if (act === "want") wanted.has(id) ? wanted.delete(id) : wanted.add(id);
   else {
     const q = Math.min(p.max, (cart.get(id) || 0) + (act === "add" ? 1 : -1));
     q > 0 ? cart.set(id, q) : cart.delete(id);
-    $("live").textContent = q > 0 ? `${p.name}: ${q} in cart` : `${p.name} removed`;
+    (sheet.open ? sheet.querySelector("[role=status]") : $("live")).textContent = q > 0 ? `${p.name}: ${q} in cart` : `${p.name} removed`;
   }
   save();
-  const slot = b.closest("[data-ctl]");
-  if (slot) { slot.innerHTML = control(p); badge(); } else await render();
+  const from = b.closest("[data-card]")?.querySelector(".pic>*, .thumb>*");
+  for (const slot of document.querySelectorAll("[data-ctl]")) if (slot.dataset.ctl === id) slot.innerHTML = control(p);
+  badge();
+  if (act === "add") fly(from);
+  if (showing?.cart) cart.size || wanted.size ? drawSheet() : closeSheet();
+  if (location.hash === "#cart") await render();
   // Keep keyboard focus on the same product after its buttons are redrawn.
-  const same = [...$("view").querySelectorAll("[data-act]")].filter((x) => x.dataset.p === id && !x.disabled);
-  (same.find((x) => x.dataset.act === act) || same[0] || $("view")).focus({ preventScroll: true });
-});
+  const same = [...area.querySelectorAll("[data-ctl] [data-act], .lines [data-act]")].filter((x) => x.dataset.p === id && x.dataset.act !== "open" && !x.disabled);
+  const next = same.find((x) => x.dataset.act === act) || same[0] || (area === $("view") ? area : null);
+  next?.focus({ preventScroll: true });
+  if (!calm.matches) next?.parentElement.querySelector("b")?.animate([{ transform: "scale(1.5)" }, { transform: "none" }], { duration: 180, easing: "ease-out" });
+};
+for (const area of [$("view"), sheet, tips]) area.addEventListener("click", press);
 $("view").addEventListener("input", (e) => { if (["note", "address"].includes(e.target.id)) { e.target.id === "note" ? (note = e.target.value) : (address = e.target.value); save(); } });
 $("view").addEventListener("change", async (e) => {
   if (e.target.id === "sort") { sift.sort = e.target.value; return resift(); }
@@ -428,17 +574,15 @@ $("view").addEventListener("submit", async (e) => {
   }
   b.disabled = false;
 });
-let typed;
-$("search").addEventListener("input", () => { clearTimeout(typed); typed = setTimeout(render, 150); });
 const go = async () => {
   clearTimeout(typed);
-  sift = { sort: "", offer: false, stock: false };
-  $("search").value = ""; if (location.hash !== "#orders") justPlaced = null;
+  sift = { sort: location.hash === "#offers" ? "off" : "", offer: false, stock: false };
+  $("search").value = location.hash === "#find" ? query : ""; $("suggest").hidden = true; if (location.hash !== "#orders") justPlaced = null;
   scrollTo(0, 0);
   if (["#cart", "#account", "#admin"].includes(location.hash) || justPlaced) $("getapp").hidden = true;
   if (location.hash === "#orders" && user) $("view").innerHTML = notices() + skeleton("orders");
   await render();
-  if (!calm.matches && !document.body.classList.contains("is-admin")) $("view").animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], { duration: 180, easing: "ease-out" });
+  if (!calm.matches && !document.body.classList.contains("is-admin") && !$("view").querySelector(".hero")) $("view").animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "none" }], { duration: 180, easing: "ease-out" });
 };
 addEventListener("hashchange", async () => {
   if (location.hash !== "#account") afterLogin = "";
@@ -446,7 +590,12 @@ addEventListener("hashchange", async () => {
   if (!document.body.classList.contains("is-admin")) $("view").focus({ preventScroll: true });
 });
 // A link to the page you are already on doesn't fire hashchange, so it clears the search here.
-document.addEventListener("click", (e) => { const a = e.target.closest('a[href^="#"]'); if (a && a.hash === (location.hash || "#store")) { e.preventDefault(); go(); } });
+document.addEventListener("click", (e) => {
+  const a = e.target.closest('a[href^="#"]');
+  // With something in it, the cart slides up over the page instead of replacing it.
+  if (a?.matches(".dock [data-nav=cart], .cartbar") && count() && !editing && location.hash !== "#cart") { e.preventDefault(); return openSheet({ cart: true }); }
+  if (a && a.hash === (location.hash || "#store")) { e.preventDefault(); go(); }
+});
 
 if (location.hash !== "#admin") $("view").innerHTML = skeleton(location.hash.slice(1));
 (async () => {

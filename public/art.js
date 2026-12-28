@@ -91,6 +91,13 @@ const SPOTS = {
   4: [[35, 24, 0.86, 3], [89, 24, 0.86, 1], [27, 74, 0.82, 0], [101, 74, 0.82, 2]],
   5: [[42, 28, 0.84, 3], [92, 28, 0.84, 4], [14, 74, 0.8, 0], [116, 74, 0.8, 1], [65, 80, 0.78, 2]],
 };
+// The garland of marigolds and mango leaves that hangs over shop doors. One swag, repeated across the page.
+const toran = () => {
+  const at = (t) => [t * 120, 5 + 60 * t * (1 - t)], n = 8, leaf = "M0 0Q6 9 0 21Q-6 9 0 0Z";
+  const leaves = [...Array(n).keys()].map((i) => { const [x, y] = at((i + 0.5) / n); return `<path d="${leaf}" transform="translate(${x} ${y}) rotate(${(0.5 - (i + 0.5) / n) * 24})" fill="${i % 2 ? "#0a7a45" : "#3f9d3a"}"/>`; });
+  const flowers = [...Array(n + 1).keys()].map((i) => { const [x, y] = at(i / n), c = i % 2 ? ["#ffb30f", "#e98a00"] : ["#f0541e", "#c8370c"]; return `<g transform="translate(${x.toFixed(1)} ${y.toFixed(1)})"><circle r="5.500" fill="${c[0]}" stroke="${c[0]}" stroke-width="4" stroke-linecap="round" stroke-dasharray="0 4.320"/><circle r="2.600" fill="${c[1]}"/></g>`; });
+  return `<svg class="toran" aria-hidden="true"><defs><pattern id="toran" width="120" height="46" patternUnits="userSpaceOnUse"><path d="${leaf}" transform="translate(0 7) scale(1.25)" fill="#0a7a45"/><path d="${leaf}" transform="translate(120 7) scale(1.25)" fill="#0a7a45"/>${leaves.join("")}${flowers.join("")}</pattern></defs><rect width="100%" height="46" fill="url(#toran)"/></svg>`;
+};
 const categoryArt = (c, products) => {
   if (c.image) return `<img src="${esc(imgSrc(c.image))}" alt="" loading="lazy">`;
   if (!products.length) return "";

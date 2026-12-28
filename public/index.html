@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ganpati Mart</title>
-<meta name="claude:search" content="A grocery store page for a mini mart. Shoppers browse picture category tiles, search products in English or Hindi, add items to a cart and send the order on WhatsApp. Bright drawn packs on a light background, like a quick-commerce app.">
+<meta name="claude:search" content="A grocery store page for a mini mart. Shoppers see offers and best sellers, browse picture categories, search in English or Hindi, open a product, fill a slide-up cart and send the order on WhatsApp. Marigold header with a flower garland, white product cards and green buttons, like a quick-commerce app.">
 <meta name="description" content="Pick your groceries and send the order to Ganpati Mart on WhatsApp.">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Ganpati Mart">
 <meta property="og:description" content="Pick your groceries and send the order to us on WhatsApp.">
-<meta name="theme-color" content="#faf9f4">
+<meta name="theme-color" content="#ffc220">
 <link rel="manifest" href="app.webmanifest">
 <link rel="icon" href="icons/192.png">
 <link rel="apple-touch-icon" href="icons/apple.png">
@@ -17,12 +17,14 @@
 </head>
 <body>
 <header class="top">
-  <a class="brand" href="#store"><span>Ganpati Mart</span> <span class="brand-hi" lang="hi">गणपति मार्ट</span></a>
-  <label class="search">
-    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16.500 16.500 4.500 4.500"/></svg>
-    <span class="sr">Search the store</span>
-    <input id="search" type="search" placeholder="Search atta, soap, biscuits" autocomplete="off">
-  </label>
+  <div class="top-in">
+    <a class="brand" href="#store"><span>Ganpati Mart</span> <span class="brand-hi" lang="hi">गणपति मार्ट</span></a>
+    <form class="search" id="finder" role="search">
+      <label for="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16.500 16.500 4.500 4.500"/></svg><span class="sr">Search the store</span></label>
+      <input id="search" type="search" placeholder="Search atta, soap, biscuits" autocomplete="off" enterkeyhint="search" aria-controls="suggest">
+      <div id="suggest" hidden></div>
+    </form>
+  </div>
 </header>
 
 <main id="view" tabindex="-1"><noscript>This shop page needs JavaScript. Please turn it on, or visit the shop.</noscript></main>
@@ -44,6 +46,7 @@
   <a href="#cart" data-nav="cart"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l1 13H4zM8.500 10V7a3.500 3.500 0 0 1 7 0v3"/></svg><b id="badge" hidden></b>Cart</a>
   <a href="#account" data-nav="account"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4.500 3.500-7 8-7s8 2.500 8 7"/></svg><span id="who">Log in</span></a>
 </nav>
+<dialog id="sheet"></dialog>
 <dialog id="pay" aria-label="Pay by UPI"></dialog>
 <p class="sr" id="live" role="status"></p>
 <script src="art.js"></script>

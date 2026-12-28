@@ -197,18 +197,28 @@ let cached = { at: 0 };
 async function catalogue(db, fresh) {
   if (!fresh && Date.now() - cached.at < 10000) return cached.data;
   const [shop, cats, prods] = await db.batch([
-    db.prepare(`SELECT key, value FROM shop WHERE key IN ('address','hours','phone','whatsapp','delivery','upi','closed','closed_note','edit_on','edit_minutes','open_from','open_to')`),
+    db.prepare(`SELECT key, value FROM shop WHERE key IN ('address','hours','phone','whatsapp','delivery','upi','closed','closed_note','edit_on','edit_minutes','open_from','open_to','banner','banner_note','banner_to','best','best_day')`),
     db.prepare(`SELECT id, name, tint, image FROM categories ORDER BY pos`),
     db.prepare(`SELECT id, cat, name, hi, size, mrp, price, stock, image, art, checked FROM products ORDER BY pos`),
   ]);
   const data = {
-    shop: { address: "", hours: "", phone: "", whatsapp: "", delivery: DELIVERY, upi: "", closed: "", closed_note: "", edit_on: "1", edit_minutes: "10", open_from: "", open_to: "", ...Object.fromEntries(shop.results.map((r) => [r.key, r.value])) },
+    shop: { address: "", hours: "", phone: "", whatsapp: "", delivery: DELIVERY, upi: "", closed: "", closed_note: "", edit_on: "1", edit_minutes: "10", open_from: "", open_to: "", banner: "", banner_note: "", banner_to: "", best: "[]", best_day: "", ...Object.fromEntries(shop.results.map((r) => [r.key, r.value])) },
     categories: cats.results,
     products: prods.results.map((p) => ({ ...p, art: p.art ? JSON.parse(p.art) : null })),
   };
   cached = { at: Date.now(), data };
   return data;
 }
+// Best sellers: the products in the most orders, from the newest 1,000 orders of the last 30 days. Worked out once
+// a day and kept with the shop's details, so that opening the store never reads the orders. (json_each has a column
+// called id too, so the grouping spells out the product's.)
+const findBest = (db) => db.batch([
+  db.prepare(`INSERT INTO shop (key, value) SELECT 'best', json_group_array(id) FROM (
+    SELECT json_extract(i.value,'$.id') AS id FROM orders o, json_each(o.items) i
+    WHERE o.no > (SELECT COALESCE(MAX(no), 0) FROM orders) - 1000 AND o.created >= ? AND o.status <> 'cancelled'
+    GROUP BY json_extract(i.value,'$.id') ORDER BY COUNT(*) DESC, SUM(json_extract(i.value,'$.qty')) DESC LIMIT 12) WHERE true ON CONFLICT (key) DO UPDATE SET value = excluded.value`).bind(now() - 30 * DAY),
+  db.prepare(`INSERT INTO shop (key, value) VALUES ('best_day', ?1) ON CONFLICT (key) DO UPDATE SET value = ?1`).bind(String(today()))]).catch(() => {});
+let bestFor = 0;
 // Shoppers see "a few left", not the exact count.
 // The UPI ID is given only to customers who have placed an order.
 // Closed by the owner's button, or by the clock when order times are set. Both times are Indian time, "HH:MM".
@@ -219,7 +229,7 @@ const resting = ({ open_from: from, open_to: to }) => {
   return from < to ? t < from || t >= to : t < from && t >= to;
 };
 const closedNow = (shop) => (shop.closed ? { closed: true, closed_note: shop.closed_note } : resting(shop) ? { closed: true, closed_note: `Opens at ${clockWords(shop.open_from)}.` } : { closed: false, closed_note: "" });
-const forShoppers = (d) => ({ ...d, shop: { ...d.shop, ...closedNow(d.shop), upi: !!d.shop.upi, editMinutes: d.shop.edit_on ? +d.shop.edit_minutes : 0 }, products: d.products.map(({ checked, stock, ...p }) => ({ ...p, stock: stock === null || stock > 5 ? "in" : stock > 0 ? "low" : "out", max: stock === null ? 50 : Math.min(stock, 50) })),
+const forShoppers = (d) => ({ ...d, shop: { ...d.shop, ...closedNow(d.shop), best: JSON.parse(d.shop.best), best_day: undefined, upi: !!d.shop.upi, editMinutes: d.shop.edit_on ? +d.shop.edit_minutes : 0 }, products: d.products.map(({ checked, stock, ...p }) => ({ ...p, stock: stock === null || stock > 5 ? "in" : stock > 0 ? "low" : "out", max: stock === null ? 50 : Math.min(stock, 50) })),
   pricesChecked: d.products.every((p) => p.checked) });
 
 // Seconds left in which the customer may still change this order. Confirmed money ends it at once.
@@ -274,7 +284,11 @@ async function readOrder(env, u, body, held = new Map(), no = 0) {
 }
 
 const routes = {
-  "GET /api/shop": async ({ env }) => reply(forShoppers(await catalogue(env.DB))),
+  "GET /api/shop": async ({ env, ctx }) => {
+    const d = await catalogue(env.DB), day = today();
+    if (ctx && d.shop.best_day !== String(day) && bestFor !== day) { bestFor = day; ctx.waitUntil(findBest(env.DB)); }
+    return reply(forShoppers(d));
+  },
   "GET /api/me": async ({ req, env }) => {
     const u = await userOf(req, env);
     return reply({ user: u && await userWithUsual(env, u) });
@@ -367,6 +381,7 @@ const routes = {
     const twin = !res[1].results.length && await already();
     if (twin) return twin;
     if (!res[1].results.length) throw new Fail(409, u.verified ? "Your order could not be placed. Reload the page and try again." : `Your first order is waiting. Send it to the shop on WhatsApp from ${u.phone}. You can order again once the shop has checked your number.`);
+    if (JSON.parse(o.shop.best).length < 8) ctx?.waitUntil(findBest(env.DB)); // a new shop fills its list at once
     const order = { no: res[1].results[0].no, items: o.items, total: o.total, note: o.note, status: "new", address: o.address, pay: o.pay, paid: 0, noted: 0, edited: 0, created };
     ctx?.waitUntil(alertOwner(env, url.origin));
     return reply({ order: { ...order, editFor: editFor(order, o.shop) }, upi: o.pay === "upi" ? o.shop.upi : "" });
@@ -505,6 +520,10 @@ const routes = {
     const v = { upi, address: text(body.address, 300, "Address"), hours: text(body.hours, 120, "Hours"), phone: text(body.phone, 30, "Phone"), whatsapp, delivery: text(body.delivery, 200, "Delivery line"), open_from: timeOf(body.open_from), open_to: timeOf(body.open_to) };
     if (!v.open_from !== !v.open_to) throw new Fail(400, "Fill both order times, or leave both empty.");
     if (v.open_from && v.open_from === v.open_to) throw new Fail(400, "The two order times can't be the same.");
+    if (body.banner !== undefined) {
+      Object.assign(v, { banner: text(body.banner, 60, "Banner"), banner_note: text(body.banner_note, 100, "Small line"), banner_to: String(body.banner_to || "") });
+      if (v.banner_to && v.banner_to !== "offers" && !await env.DB.prepare(`SELECT 1 FROM categories WHERE id = ?`).bind(v.banner_to).first()) throw new Fail(400, "Choose the banner's category again.");
+    }
     await env.DB.batch(Object.entries(v).map(([k, x]) => env.DB.prepare(`INSERT INTO shop (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = ?2`).bind(k, x)));
     return reply({ ok: true });
   },

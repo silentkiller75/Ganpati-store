@@ -38,7 +38,7 @@ window.localServer = (async () => {
     if (typeof url !== "string" || !url.startsWith("/api")) return real(url, o);
     const data = o.body instanceof Blob ? await o.body.arrayBuffer() : null;
     const headers = { "x-store": "1", cookie: Object.entries(jar).map((e) => e.join("=")).join("; ") };
-    const res = await worker.fetch({ url: "https://practice.invalid" + url, method: o.method || "GET", headers: { get: (k) => headers[k.toLowerCase()] || null }, text: async () => o.body || "", arrayBuffer: async () => data }, env);
+    const res = await worker.fetch({ url: "https://practice.invalid" + url, method: o.method || "GET", headers: { get: (k) => headers[k.toLowerCase()] || null }, text: async () => o.body || "", arrayBuffer: async () => data }, env, { waitUntil: (p) => p });
     if (res.newCookie) { const [k, v] = res.newCookie.split(";")[0].split("="); v ? (jar[k] = v) : delete jar[k]; }
     if (data && res.ok) show((await res.clone().json()).id, data);
     if ((o.method || "GET") !== "GET") await keep();
@@ -48,5 +48,5 @@ window.localServer = (async () => {
   for (const r of exec("SELECT id, data FROM images", []).results) show(r.id, r.data);
 })();
 const bar = Object.assign(document.createElement("p"), { innerHTML: `Test copy: orders and changes stay in this browser. <a href="#admin" style="color:inherit;font-weight:700">Open admin</a> (password ${ADMIN_PASSWORD})` });
-bar.style.cssText = "margin:0;background:#ffd76a;color:#0c2740;text-align:center;padding:.45rem 1rem";
+bar.style.cssText = "margin:0;background:#14251b;color:#fff;text-align:center;padding:.45rem 1rem";
 document.body.prepend(bar);

@@ -145,4 +145,27 @@ await test("report puts each order in the right Indian day and hour", async () =
   assert.equal(sales(await go("owner", "GET", `/api/admin/report?from=${day + 1}&to=${day + 2}`)), 0);
   assert.equal((await go("owner", "GET", `/api/admin/report?from=${day + 1}&to=${day + 2}`)).before.sales, 1023);
 });
+await test("best sellers come from real orders, without cancelled ones or anyone's details", async () => {
+  db.run("DELETE FROM orders");
+  const t = Math.floor(Date.now() / 1000), add = (items, status, when) => db.run("INSERT INTO orders (user_id, name, phone, items, total, status, created) VALUES ('x', 'X', '', ?, 1, ?, ?)", [JSON.stringify(items.map(([id, qty]) => ({ id, name: id, size: "", price: 1, qty }))), status, when]);
+  add([["eggs", 1], ["amul-butter", 9]], "new", t); add([["eggs", 1]], "done", t); add([["amul-butter", 1], ["eggs", 2], ["amul-masti-dahi", 1]], "new", t);
+  for (let i = 0; i < 5; i++) add([["amul-fresh-paneer", 5]], "cancelled", t);
+  for (let i = 0; i < 5; i++) add([["lays-classic-salted", 5]], "done", t - 40 * 86400);
+  db.run("UPDATE users SET verified = 1");
+  assert.equal((await order()).status, 200); // a short list is worked out again after each order
+  assert.deepEqual(JSON.parse(db.exec("SELECT value FROM shop WHERE key = 'best'")[0].values[0][0]), ["eggs", "amul-butter", "amul-masti-dahi"]);
+  const { shop } = await go("guest", "GET", "/api/shop");
+  assert.ok(Array.isArray(shop.best) && !("best_day" in shop));
+});
+await test("home page banner: saved, checked, and kept when an older admin page saves", async () => {
+  const { shop } = await go("owner", "GET", "/api/admin/all"), save = (x) => go("owner", "PUT", "/api/admin/shop", { ...shop, ...x });
+  const kept = () => db.exec("SELECT value FROM shop WHERE key = 'banner'")[0].values[0][0];
+  assert.equal((await save({ banner: "10% off <b>atta</b>", banner_note: "Till Sunday", banner_to: "grains" })).status, 200);
+  assert.equal(kept(), "10% off <b>atta</b>");
+  assert.equal((await save({ banner: "x".repeat(61) })).status, 400);
+  assert.equal((await save({ banner: "a", banner_to: "nope" })).status, 400);
+  assert.equal((await save({ banner: undefined, banner_note: undefined, banner_to: undefined })).status, 200);
+  assert.equal(kept(), "10% off <b>atta</b>");
+  assert.equal((await go("guest", "PUT", "/api/admin/shop", { banner: "x" })).status, 401);
+});
 console.log("Alert checks passed.");
