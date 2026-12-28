@@ -9,7 +9,7 @@ It runs on Cloudflare's free plan, which includes the database.
 2. Go to **Workers & Pages > Create > Import a repository**, connect GitHub and pick this repo.
    Keep the name `ganpati-store`. Leave the build command empty and the deploy command as `npx wrangler deploy`.
    The database is created by the first deploy, and the site fills it with the starting catalogue.
-3. Open the new project's **Settings > Variables and Secrets** and add two **Secrets**:
+3. Open the new project's **Settings > Variables and Secrets** and add two values. Choose the type **Secret** for both, not Text:
    - `ADMIN_PASSWORD`: your admin password, 12 characters or more. Don't reuse one.
    - `APP_SECRET`: 32 or more random characters. Keep a copy somewhere safe and never change it:
      every customer's PIN stops working if it changes.

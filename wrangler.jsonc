@@ -5,5 +5,7 @@
   "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*", "/img/*"] },
   // No database_id on purpose: Cloudflare creates the database on the first deploy.
   "d1_databases": [{ "binding": "DB" }],
+  // Without this, each deploy deletes variables added in the dashboard as plain text.
+  "keep_vars": true,
   "observability": { "enabled": true, "traces": { "enabled": true } }
 }
