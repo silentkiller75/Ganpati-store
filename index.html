@@ -2,8 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Ganpati Store</title>
+<meta name="claude:search" content="A grocery store page for a mini mart. Shoppers browse picture category tiles, search products in English or Hindi, add items to a cart and send the order on WhatsApp. Bright drawn packs on a light background, like a quick-commerce app.">
 <meta name="description" content="Pick your groceries and send the order to Ganpati Store on WhatsApp.">
 <meta name="theme-color" content="#faf9f4">
 <link rel="stylesheet" href="style.css">
@@ -11,7 +12,7 @@
 <body>
 <p class="sample" id="sample" hidden>Sample products and prices, not the shop's real stock yet.</p>
 <header class="top">
-  <a class="brand" href="#/"><span>Ganpati Store</span> <span class="brand-hi" lang="hi">गणपति स्टोर</span></a>
+  <a class="brand" href="#store"><span>Ganpati Store</span> <span class="brand-hi" lang="hi">गणपति स्टोर</span></a>
   <label class="search">
     <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16.500 16.500 4.500 4.500"/></svg>
     <span class="sr">Search the store</span>
@@ -31,8 +32,8 @@
 </footer>
 
 <nav class="dock" aria-label="Main">
-  <a href="#/" data-nav="store"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v10h16V10M3 5h18l1 4a3 3 0 0 1-5 1.500 3.500 3.500 0 0 1-5 0 3.500 3.500 0 0 1-5 0A3 3 0 0 1 2 9zM9 20v-6h6v6"/></svg>Store</a>
-  <a href="#/cart" data-nav="cart"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l1 13H4zM8.500 10V7a3.500 3.500 0 0 1 7 0v3"/></svg><b id="badge" hidden></b>Cart</a>
+  <a href="#store" data-nav="store"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v10h16V10M3 5h18l1 4a3 3 0 0 1-5 1.500 3.500 3.500 0 0 1-5 0 3.500 3.500 0 0 1-5 0A3 3 0 0 1 2 9zM9 20v-6h6v6"/></svg>Store</a>
+  <a href="#cart" data-nav="cart"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l1 13H4zM8.500 10V7a3.500 3.500 0 0 1 7 0v3"/></svg><b id="badge" hidden></b>Cart</a>
   <button type="button" id="go-visit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s7-6.500 7-12a7 7 0 0 0-14 0c0 5.500 7 12 7 12z"/><circle cx="12" cy="9" r="2.500"/></svg>Visit</button>
 </nav>
 <p class="sr" id="live" role="status"></p>

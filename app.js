@@ -34,10 +34,10 @@ const card = (p) => {
 };
 const things = (n) => `${n} ${n === 1 ? "item" : "items"}`;
 const grid = (list) => `<ul class="cards">${list.map(card).join("")}</ul>`;
-const back = `<a class="back" href="#/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>All categories</a>`;
+const back = `<a class="back" href="#store"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>All categories</a>`;
 
 const home = () => `<h1>Shop by category</h1><ul class="cats">${CATEGORIES.map((c) =>
-  `<li><a href="#/c/${c.id}"><span class="tile" style="background:${c.tint}">${categoryArt(c)}</span>${esc(c.name)}</a></li>`).join("")}</ul>`;
+  `<li><a href="#${c.id}"><span class="tile" style="background:${c.tint}">${categoryArt(c)}</span>${esc(c.name)}</a></li>`).join("")}</ul>`;
 const category = (c) => `${back}<h1>${esc(c.name)}</h1><p class="sub">${things(c.products.length)}</p>${grid(c.products)}`;
 const results = (q) => {
   const words = q.toLowerCase().split(/\s+/);
@@ -48,7 +48,7 @@ const results = (q) => {
   return `<h1>Results for “${esc(q)}”</h1><p class="sub">${found.length ? things(found.length) : "Nothing matches. Try another word, or write what you need in the cart note."}</p>${grid(found)}`;
 };
 const cartPage = () => {
-  if (!cart.size && !wanted.size) return `<h1>Your cart</h1><div class="empty"><p>Your cart is empty.</p><a class="go" href="#/">Browse the store</a></div>`;
+  if (!cart.size && !wanted.size) return `<h1>Your cart</h1><div class="empty"><p>Your cart is empty.</p><a class="go" href="#store">Browse the store</a></div>`;
   return `<h1>Your cart</h1><div class="cart"><ul class="lines">${[...cart.keys(), ...wanted].map((n) => {
     const p = byName.get(n), q = cart.get(n);
     return `<li><div class="thumb">${productArt(p)}</div><div class="what"><h2>${esc(n)}</h2><p>${esc(p.size)}, ${q ? rupees(p.price) + " each" : "out of stock"}</p></div>
@@ -56,15 +56,14 @@ const cartPage = () => {
   }).join("")}</ul>
   <aside class="bill"><p class="total"><span>Total</span><b>${rupees(total())}</b></p>
     <label for="note">Anything else?</label><textarea id="note" rows="3" placeholder="A brand, a size, something not listed">${esc(note)}</textarea>
-    <button type="button" class="go" data-act="send">Send order on WhatsApp</button>
+    <a class="go" id="send" href="${orderLink()}" target="_blank" rel="noopener">Send order on WhatsApp</a>
     <p class="links"><button type="button" data-act="copy">Copy order</button><button type="button" data-act="clear">Empty cart</button></p>
     <p class="hint">${waNumber ? "" : "WhatsApp will ask you to pick the shop's chat. "}The shop confirms the final total.</p></aside></div>`;
 };
 
-const route = () => location.hash.replace(/^#\/?/, "").split("/");
 function render() {
-  const [page, id] = route(), q = $("search").value.trim();
-  const c = page === "c" && CATEGORIES.find((x) => x.id === id);
+  const page = location.hash.slice(1), q = $("search").value.trim();
+  const c = CATEGORIES.find((x) => x.id === page);
   $("view").innerHTML = q ? results(q) : page === "cart" ? cartPage() : c ? category(c) : home();
   document.title = `${q ? "Search" : page === "cart" ? "Your cart" : c ? c.name : "Shop groceries"} | Ganpati Store`;
   document.querySelectorAll("[data-nav]").forEach((a) =>
@@ -82,11 +81,12 @@ const orderText = () => ["Hello Ganpati Store, my order:",
   ...(wanted.size ? ["Please get for me when in stock: " + [...wanted].join(", ")] : []),
   ...(note.trim() ? ["Also: " + note.trim()] : [])].join("\n");
 
+const orderLink = () => `https://wa.me/${waNumber}?text=${encodeURIComponent(orderText()).replace(/'/g, "%27")}`;
+
 $("view").addEventListener("click", async (e) => {
   const b = e.target.closest("[data-act]");
   if (!b) return;
   const { act, p: name } = b.dataset;
-  if (act === "send") return void window.open(`https://wa.me/${waNumber}?text=${encodeURIComponent(orderText())}`, "_blank", "noopener");
   if (act === "copy") {
     try { await navigator.clipboard.writeText(orderText()); b.textContent = "Copied"; $("live").textContent = "Order copied"; }
     catch { b.textContent = "Couldn't copy"; }
@@ -110,12 +110,12 @@ $("view").addEventListener("click", async (e) => {
   const same = [...$("view").querySelectorAll("[data-act]")].filter((x) => x.dataset.p === name);
   (same.find((x) => x.dataset.act === act) || same[0] || $("view")).focus({ preventScroll: true });
 });
-$("view").addEventListener("input", (e) => { if (e.target.id === "note") { note = e.target.value; save(); } });
+$("view").addEventListener("input", (e) => { if (e.target.id === "note") { note = e.target.value; save(); $("send").href = orderLink(); } });
 $("search").addEventListener("input", render);
 const go = () => { $("search").value = ""; render(); scrollTo(0, 0); };
 addEventListener("hashchange", () => { go(); $("view").focus({ preventScroll: true }); });
 // A link to the page you are already on doesn't fire hashchange, so it clears the search here.
-document.addEventListener("click", (e) => { const a = e.target.closest('a[href^="#/"]'); if (a && a.hash === (location.hash || "#/")) { e.preventDefault(); go(); } });
+document.addEventListener("click", (e) => { const a = e.target.closest('a[href^="#"]'); if (a && a.hash === (location.hash || "#store")) { e.preventDefault(); go(); } });
 $("go-visit").onclick = () => $("visit").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion:reduce)").matches ? "auto" : "smooth" });
 
 document.querySelectorAll("[data-shop]").forEach((dd) => {
