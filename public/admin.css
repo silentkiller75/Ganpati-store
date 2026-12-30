@@ -60,6 +60,8 @@
 .e-size label:nth-of-type(-n+2){grid-column:span 3}
 .e-size .btn{grid-column:1/-1;justify-self:start;margin-top:.7rem}
 .e-size:only-child .btn{display:none}
+.e-more{display:flex;flex-wrap:wrap;gap:.6rem}
+.e-more+.hint{margin-top:.5rem}
 .e-part{margin-top:1.2rem;font-size:1.1rem}
 .e-same{margin-top:1rem}
 .e-same summary{min-height:2.75rem;font-weight:700;cursor:pointer}

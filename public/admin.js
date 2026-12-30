@@ -406,7 +406,7 @@
     <label><span>Discount %</span><input type="number" data-f="off" min="0" max="90" step="any" inputmode="decimal" value="${percent(p)}" aria-label="Discount on ${esc(p.name)}"></label>
     <label><span>Price ₹</span><input type="number" data-f="price" min="1" step="any" inputmode="decimal" value="${p.price}" aria-label="Price of ${esc(p.name)}"></label>
     <label><span>Stock</span><input type="number" data-f="stock" min="0" step="1" inputmode="numeric" value="${p.stock ?? ""}" placeholder="any" aria-label="Stock of ${esc(p.name)}"></label>
-    <div class="a-do"><button type="button" class="btn" data-a="edit" aria-label="Edit ${esc(p.name)}">Edit</button>${kin(p)[0] === p ? `<button type="button" class="btn" data-a="similar" aria-label="Add one similar to ${esc(p.name)}">Add similar</button>` : ""}</div></li>`;
+    <div class="a-do"><button type="button" class="btn" data-a="edit" aria-label="Edit ${esc(p.name)}">Edit</button>${kin(p)[0] === p ? `<button type="button" class="btn" data-a="similar" aria-label="Add another flavour of ${esc(p.name)}">Add flavour</button>` : ""}</div></li>`;
   const rows = () => {
     if (!$("a-rows")) return;
     const list = shown();
@@ -604,7 +604,7 @@
     $("e-pic").classList.toggle("busy", waiting);
     $("e-use").hidden = !p || p.failed;
     $("e-use").querySelectorAll("button").forEach((b) => { b.setAttribute("aria-pressed", p?.use === b.dataset.v); });
-    $("edit").querySelectorAll("#e-save, #e-again").forEach((b) => { b.disabled = waiting || !!editing.saving || (!!editing.of && !p); }); // no saving while the photo isn't ready
+    $("edit").querySelectorAll("#e-save, #e-again, #e-flavour").forEach((b) => { b.disabled = waiting || !!editing.saving || (!!editing.of && !p); }); // no saving while the photo isn't ready
     const none = view.querySelector('[data-a="nophoto"]');
     if (none) none.hidden = !editing.image && !p;
   };
@@ -635,15 +635,15 @@
     const e = editing, d = $("edit"), list = !from ? [undefined] : p ? kin(p) : kin(like).map(({ size, mrp, price }) => ({ size, mrp, price, stock: null }));
     const rest = `<label for="e-hi">Hindi name</label><input id="e-hi" maxlength="100" value="${esc(e.hi)}">
       <label for="e-cat">Category</label><select id="e-cat">${data.categories.map((c) => `<option value="${c.id}" ${c.id === e.cat ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
-      <h3 class="e-part">Sizes and prices</h3><div id="e-sizes">${list.map(sizeRow).join("")}</div><button type="button" class="btn" data-a="size-on">+ Add another size</button>`;
-    d.innerHTML = `<form id="edit-form" novalidate><h2>${p ? "Edit product" : like ? "Add similar" : "Add product"}</h2>${done ? `<p class="notice" role="status">${esc(done)} saved. Add the next one, or tap Close.</p>` : ""}
+      <h3 class="e-part">Sizes and prices</h3><div id="e-sizes">${list.map(sizeRow).join("")}</div><div class="e-more"><button type="button" class="btn" data-a="size-on">+ Add another size</button>${like ? "" : `<button type="button" class="btn" id="e-flavour" data-a="again">+ Add another flavour</button>`}</div>${like ? "" : `<p class="hint">A flavour gets its own name and photo. This product is saved first.</p>`}`;
+    d.innerHTML = `<form id="edit-form" novalidate><h2>${p ? "Edit product" : like ? "Add another flavour" : "Add product"}</h2>${done ? `<p class="notice" role="status">${esc(done)} saved. Now change the name and photo for the next one, or tap Close.</p>` : ""}
       ${photoBox(`<button type="button" class="btn" data-a="nophoto">Remove photo</button>`)}
       <label for="e-name">${like ? "New name" : "Name"}</label><input id="e-name" maxlength="100" value="${esc(e.name)}">
       ${like ? `<details class="e-same"><summary>Same as ${esc(like.name)}: ${esc(list.map((s) => `${s.size ? s.size + " " : ""}${rupees(s.price)}`).join(", "))}</summary>${rest}</details>` : rest}
-      <p class="error" id="e-error" role="alert"></p><div class="e-end">${p ? `<button type="button" class="btn danger" data-a="delete">${list.length > 1 ? "Delete all sizes" : "Delete"}</button>` : ""}<button type="button" class="btn" data-a="close">${done ? "Close" : "Cancel"}</button>${like ? `<button class="btn" id="e-again" value="again">Save and add another</button>` : ""}<button class="btn main" id="e-save">Save</button></div></form>`;
+      <p class="error" id="e-error" role="alert"></p><div class="e-end">${p ? `<button type="button" class="btn danger" data-a="delete">${list.length > 1 ? "Delete all sizes" : "Delete"}</button>` : ""}<button type="button" class="btn" data-a="close">${done ? "Close" : "Cancel"}</button>${like ? `<button type="button" class="btn" id="e-again" data-a="again">Save and add another</button>` : ""}<button class="btn main" id="e-save">Save</button></div></form>`;
     openDialog();
     d.scrollTop = 0;
-    if (like) $("e-name").select();
+    if (like) { const n = $("e-name"); n.focus(); n.setSelectionRange(n.value.length, n.value.length); } // often only the last word changes
   };
 
   // ---- events ----
@@ -702,6 +702,7 @@
     similar: (b) => openEdit(null, data.products.find((p) => p.id === b.closest("[data-id]").dataset.id)),
     "size-on": () => { $("e-sizes").insertAdjacentHTML("beforeend", sizeRow()); $("e-sizes").lastElementChild.querySelector("input").focus(); },
     "size-off": (b) => { const row = b.closest(".e-size"); if (row.dataset.id) editing.gone.push(row.dataset.id); row.remove(); $("e-sizes").querySelector("input").focus(); },
+    again: () => { editing.again = true; $("edit-form").requestSubmit(); }, // saves this one, then asks for the next flavour
     close: () => $("edit").close(),
     nophoto: () => { editing.image = ""; editing.photo = null; drawPhoto(); },
     use: (b) => { editing.photo.use = b.dataset.v; drawPhoto(); },
@@ -790,23 +791,24 @@
     } else if (id === "shop-form") {
       if (await run(async () => { await api("PUT", "/admin/shop", Object.fromEntries(new FormData(e.target))); await reload(); }, "Shop details saved")) screens.shop();
     } else if (id === "edit-form") {
-      const mine = editing, again = e.submitter?.value === "again", p = { id: mine.id, like: mine.like?.id, gone: mine.gone, name: $("e-name").value.trim(), hi: $("e-hi").value, cat: $("e-cat").value };
+      const mine = editing, again = mine.again, p = { id: mine.id, like: mine.like?.id, gone: mine.gone, name: $("e-name").value.trim(), hi: $("e-hi").value, cat: $("e-cat").value };
       p.sizes = [...$("e-sizes").children].map((row) => {
         const box = (k) => row.querySelector(`[data-s=${k}]`), s = { id: row.dataset.id, size: box("size").value.trim(), mrp: box("mrp").value, price: box("price").value, stock: box("stock").validity.badInput ? -1 : box("stock").value };
         if (s.id && s.stock === row.dataset.stock) delete s.stock; // not touched, so an order made meanwhile still counts
         return s;
       });
+      mine.again = false;
       if (mine.like && p.name.toLowerCase() === mine.like.name.toLowerCase()) { $("e-error").textContent = "Change the name first, for example to the new flavour."; return $("e-name").focus(); }
       saving(mine, true);
       try {
         p.image = await sendPhoto(mine);
         if (mine !== editing) return; // closed meanwhile
         await Promise.all(p.sizes.map((s) => queue.get(s.id)));
-        await api("POST", "/admin/products", p);
+        const { id } = await api("POST", "/admin/products", p);
         await reload();
         if (mine !== editing) return screens.products();
         screens.products();
-        if (again) return openEdit(null, data.products.find((x) => x.id === mine.like.id) || mine.like, p.name);
+        if (again) return openEdit(null, data.products.find((x) => x.id === (mine.like?.id || id)) || mine.like, p.name);
         $("edit").close(); message(`${p.name} saved`);
       } catch (x) { if (mine === editing) { $("e-error").textContent = x.message; saving(mine, false); } }
     } else if (id === "cat-photo") {
