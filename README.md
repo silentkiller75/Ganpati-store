@@ -40,6 +40,7 @@ Later pushes to the branch you connected go live by themselves. They never overw
   the next ones. **Send hisab** opens WhatsApp with the whole list.
   Khatabook has no way for other software to connect, so if you also use it, copy each order there yourself.
 - **App**: customers can install the store from **Account** or the bottom of the store page. It updates by itself.
+- **Delivery points**: list them under **Shop details**, one on each line, like a hostel gate. Customers tap one at checkout instead of typing an address.
 - **Udhaar limit**: set the most a customer may owe under **Customers**. It counts everything unpaid in the **Udhaar** tab, not what is already in Khatabook.
 - **Blocking**: tick **Blocked** under **Customers**. They can still log in and see their orders, but can't order or change one.
 - **Finding orders**: under **Orders**, search by order number, name or phone, and choose the day, the time of day or the payment.

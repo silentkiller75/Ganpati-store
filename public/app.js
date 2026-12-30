@@ -288,8 +288,15 @@ const waLink = (o) => {
 const openChat = (link) => { if (window.top === window) location.href = link; else window.open(link, "_blank", "noopener"); };
 const pickChat = () => (DB.shop.whatsapp ? "" : " WhatsApp will ask you to pick the shop's chat.");
 const radio = (name, value, now, label, hint) => `<label class="pick"><input type="radio" name="${name}" value="${value}" ${value === now ? "checked" : ""}><span>${label}${hint ? `<small>${hint}</small>` : ""}</span></label>`;
+// Where to deliver. If the shop has a list of delivery points, one tap is enough; anyone else types an address.
+let elsewhere = false;
+const whereTo = () => {
+  const points = DB.shop.points || [], now = points.includes(address) ? address : address || elsewhere || !points.length ? "?other" : "";
+  return `${points.length ? `<fieldset><legend>Where should we deliver?</legend>${points.map((x) => radio("point", esc(x), esc(now), esc(x))).join("")}${radio("point", "?other", now, "Somewhere else")}</fieldset>` : ""}
+  ${now === "?other" ? `<label for="address">Delivery address</label><textarea id="address" rows="3" maxlength="300" autocomplete="street-address" placeholder="House, street, area, landmark">${esc(address)}</textarea>` : ""}`;
+};
 const checkout = () => `<fieldset><legend>How do you want it?</legend>${radio("deliver", "yes", deliver ? "yes" : "no", "Deliver it", DB.shop.fee ? `${rupees(DB.shop.fee)} delivery charge` : "")}${radio("deliver", "no", deliver ? "yes" : "no", "I'll collect it")}</fieldset>
-  ${deliver ? `<label for="address">Delivery address</label><textarea id="address" rows="3" maxlength="300" autocomplete="street-address" placeholder="House, street, area, landmark">${esc(address)}</textarea>` : ""}
+  ${deliver ? whereTo() : ""}
   <fieldset><legend>How will you pay?</legend>${payChoices().map((k) => radio("pay", k, payChoices().includes(pay) ? pay : "cod", k === "cod" && !deliver ? "Cash at the shop" : PAY[k],
     { cod: "", upi: "Pay with any UPI app right after you order.", khata: "Added to your account with the shop." }[k])).join("")}</fieldset>`;
 const lines = () => [...cart.keys(), ...wanted].map((id) => {
@@ -538,7 +545,7 @@ const actions = {
   async install() { const p = installer; installer = null; await p.prompt(); render(); },
   async logout() { await api("POST", "/logout", {}); signedOut(); },
 };
-function signedOut() { user = null; editing = null; justPlaced = null; sent = null; who = ""; mode = "login"; deliver = true; address = ""; pay = "cod"; upi = ""; orders = []; emptyCart(); keepFinds([]); showUser(); goTo("store"); }
+function signedOut() { user = null; elsewhere = false; editing = null; justPlaced = null; sent = null; who = ""; mode = "login"; deliver = true; address = ""; pay = "cod"; upi = ""; orders = []; emptyCart(); keepFinds([]); showUser(); goTo("store"); }
 const markApp = () => { if (installed() && user && !user.app) api("POST", "/app", {}).then(() => { if (user) user.app = true; }).catch(() => {}); };
 // On a shared phone, the next person must not get the last person's address, note or half-changed order.
 const useAddress = () => {
@@ -579,11 +586,13 @@ $("view").addEventListener("input", (e) => { if (["note", "address"].includes(e.
 $("view").addEventListener("change", async (e) => {
   if (e.target.id === "sort") { sift.sort = e.target.value; return resift(); }
   const { name, value } = e.target;
-  if (e.target.type !== "radio" || !["deliver", "pay"].includes(name)) return;
-  name === "pay" ? (pay = value) : (deliver = value === "yes");
+  if (e.target.type !== "radio" || !["deliver", "pay", "point"].includes(name)) return;
+  if (name === "pay") pay = value;
+  else if (name === "deliver") deliver = value === "yes";
+  else { elsewhere = value === "?other"; address = elsewhere ? "" : value; }
   save();
   await render();
-  $("view").querySelector(`[name=${name}][value=${value}]`).focus({ preventScroll: true });
+  $("view").querySelector(name === "point" && elsewhere ? "#address" : `[name=${name}]:checked`).focus({ preventScroll: true });
 });
 $("pay").addEventListener("click", async (e) => {
   if (e.target.closest("[data-close]")) $("pay").close();

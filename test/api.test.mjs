@@ -385,6 +385,26 @@ try {
     await tick("done"); await tick("cancelled", c.no);
     assert.deepEqual([(await see()).owes, (await see()).extra], [300, 0]);
   });
+  await test("delivery points: a short one is accepted only while it is on the shop's list", async () => {
+    const shop = (await admin.go("GET", "/api/admin/all")).shop, set = (points) => admin.go("PUT", "/api/admin/shop", { ...shop, points });
+    const order = async (address) => (await b.go("POST", "/api/orders", { items: [{ id: P[14].id, qty: 1 }], deliver: true, address }));
+    assert.equal((await order("Gate 2")).status, 400);
+    assert.equal((await set(Array.from({ length: 13 }, (_, i) => "Gate " + i).join("\n"))).status, 400);
+    assert.equal((await set("x".repeat(61))).status, 400);
+    assert.equal((await set(" Gate 2 \r\n\nBoys hostel <A>\nGate 2")).status, 200);
+    assert.deepEqual((await guest.go("GET", "/api/shop")).shop.points, ["Gate 2", "Boys hostel <A>"]);
+    assert.equal((await order("Gate 2")).order.address, "Gate 2");
+    assert.equal((await b.go("PUT", "/api/me", { name: "Bala", address: "Gate 2" })).user.address, "Gate 2");
+    assert.equal((await order("Gate 3")).status, 400);
+    assert.equal((await order("")).status, 400);
+    assert.equal((await order("12 Temple Road, Pune")).status, 200);
+    // Saving the shop form of an older page, which doesn't know about points, keeps them.
+    const { points, ...old } = shop;
+    await admin.go("PUT", "/api/admin/shop", old);
+    assert.equal((await guest.go("GET", "/api/shop")).shop.points.length, 2);
+    await set("");
+    assert.deepEqual((await guest.go("GET", "/api/shop")).shop.points, []);
+  });
   await test("finding orders by number, phone, name and day", async () => {
     const find = async (q) => (await admin.go("GET", "/api/admin/orders?" + q)).orders, all = await find("");
     assert.deepEqual((await find("q=" + no)).map((o) => o.no), [no]);

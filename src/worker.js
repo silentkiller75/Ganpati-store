@@ -108,9 +108,11 @@ const imageRef = (v) => {
   if (!/^[0-9a-f]{24}$/.test(v)) throw new Fail(400, "That picture is not valid.");
   return v;
 };
-const addressOf = (v, needed) => {
+// points: the shop's own delivery points. They may be short, like "Gate 2".
+const addressOf = (v, needed, points = []) => {
   const s = text(v, 300, "Address");
-  if (needed && !s) throw new Fail(400, "Add your delivery address.");
+  if (points.includes(s)) return s;
+  if (needed && !s) throw new Fail(400, points.length ? "Choose where we should deliver." : "Add your delivery address.");
   if (s && s.length < 8) throw new Fail(400, "Write the full delivery address.");
   return s;
 };
@@ -216,12 +218,12 @@ let cached = { at: 0 };
 async function catalogue(db, fresh) {
   if (!fresh && Date.now() - cached.at < 10000) return cached.data;
   const [shop, cats, prods] = await db.batch([
-    db.prepare(`SELECT key, value FROM shop WHERE key IN ('address','hours','phone','whatsapp','fee','upi','closed','closed_note','edit_on','edit_minutes','open_from','open_to','banner','banner_note','banner_to','best','best_day')`),
+    db.prepare(`SELECT key, value FROM shop WHERE key IN ('address','hours','phone','whatsapp','fee','upi','closed','closed_note','edit_on','edit_minutes','open_from','open_to','banner','banner_note','banner_to','points','best','best_day')`),
     db.prepare(`SELECT id, name, tint, image FROM categories ORDER BY pos`),
     db.prepare(`SELECT id, cat, name, hi, size, mrp, price, stock, image, art, checked FROM products ORDER BY pos`),
   ]);
   const data = {
-    shop: { address: "", hours: "", phone: "", whatsapp: "", fee: "4", upi: "", closed: "", closed_note: "", edit_on: "1", edit_minutes: "10", open_from: "", open_to: "", banner: "", banner_note: "", banner_to: "", best: "[]", best_day: "", ...Object.fromEntries(shop.results.map((r) => [r.key, r.value])) },
+    shop: { address: "", hours: "", phone: "", whatsapp: "", fee: "4", upi: "", closed: "", closed_note: "", edit_on: "1", edit_minutes: "10", open_from: "", open_to: "", banner: "", banner_note: "", banner_to: "", points: "", best: "[]", best_day: "", ...Object.fromEntries(shop.results.map((r) => [r.key, r.value])) },
     categories: cats.results,
     products: prods.results.map((p) => ({ ...p, art: p.art ? JSON.parse(p.art) : null })),
   };
@@ -248,7 +250,8 @@ const resting = ({ open_from: from, open_to: to }) => {
   return from < to ? t < from || t >= to : t < from && t >= to;
 };
 const closedNow = (shop) => (shop.closed ? { closed: true, closed_note: shop.closed_note } : resting(shop) ? { closed: true, closed_note: `Opens at ${clockWords(shop.open_from)}.` } : { closed: false, closed_note: "" });
-const forShoppers = (d) => ({ ...d, shop: { ...d.shop, ...closedNow(d.shop), best: JSON.parse(d.shop.best), best_day: undefined, upi: !!d.shop.upi, fee: +d.shop.fee, editMinutes: d.shop.edit_on ? +d.shop.edit_minutes : 0 }, products: d.products.map(({ checked, stock, ...p }) => ({ ...p, stock: stock === null || stock > 5 ? "in" : stock > 0 ? "low" : "out", max: stock === null ? 50 : Math.min(stock, 50) })),
+const pointsOf = (shop) => (shop.points ? shop.points.split("\n") : []); // one on each line
+const forShoppers = (d) => ({ ...d, shop: { ...d.shop, ...closedNow(d.shop), best: JSON.parse(d.shop.best), points: pointsOf(d.shop), best_day: undefined, upi: !!d.shop.upi, fee: +d.shop.fee, editMinutes: d.shop.edit_on ? +d.shop.edit_minutes : 0 }, products: d.products.map(({ checked, stock, ...p }) => ({ ...p, stock: stock === null || stock > 5 ? "in" : stock > 0 ? "low" : "out", max: stock === null ? 50 : Math.min(stock, 50) })),
   pricesChecked: d.products.every((p) => p.checked) });
 
 // Seconds left in which the customer may still change this order. Confirmed money ends it at once.
@@ -308,7 +311,7 @@ async function readOrder(env, u, body, held = new Map(), no = 0) {
   const { products, shop } = await catalogue(env.DB, true);
   const shut = closedNow(shop);
   if (shut.closed) throw new Fail(409, "The shop is closed right now. " + (shut.closed_note || "Please order later."));
-  const address = body.deliver === false ? "" : addressOf(body.address, true), pay = body.pay;
+  const address = body.deliver === false ? "" : addressOf(body.address, true, pointsOf(shop)), pay = body.pay;
   if (!["cod", "upi", "khata"].includes(pay)) throw new Fail(400, "Choose how you will pay.");
   if (pay === "upi" && !shop.upi) throw new Fail(400, "Paying in advance isn't available right now.");
   if (pay === "khata" && !u.khata) throw new Fail(403, "Udhaar isn't switched on for your account. Please ask the shop.");
@@ -377,7 +380,7 @@ const routes = {
     return reply({ ok: true }, 200, { "set-cookie": cookie("user", "", 0) });
   },
   "PUT /api/me": async ({ req, env, body }) => {
-    const u = await needUser(req, env), name = text(body.name, 60, "Name", true), address = addressOf(body.address);
+    const u = await needUser(req, env), name = text(body.name, 60, "Name", true), address = addressOf(body.address, false, pointsOf((await catalogue(env.DB)).shop));
     await env.DB.prepare(`UPDATE users SET name = ?, address = ? WHERE id = ?`).bind(name, address, u.id).run();
     return reply({ user: await userWithUsual(env, { ...u, name, address }) });
   },
@@ -594,6 +597,11 @@ const routes = {
       const fee = Number(body.fee);
       if (!(fee >= 0 && fee <= 1000)) throw new Fail(400, "Type the delivery charge in rupees, from 0 to 1000.");
       v.fee = String(Math.round(fee * 100) / 100);
+    }
+    if (body.points !== undefined) {
+      const list = [...new Set(text(body.points, 1200, "Delivery points").split("\n").map((x) => text(x, 60, "A delivery point")).filter(Boolean))];
+      if (list.length > 12) throw new Fail(400, "Write up to 12 delivery points.");
+      v.points = list.join("\n");
     }
     if (body.banner !== undefined) {
       Object.assign(v, { banner: text(body.banner, 60, "Banner"), banner_note: text(body.banner_note, 100, "Small line"), banner_to: String(body.banner_to || "") });
