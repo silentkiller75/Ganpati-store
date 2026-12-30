@@ -262,7 +262,6 @@
   // ---- hisab: what each customer owes ----
   let owing = [], tillLast = false, hisab = null;
   const IN = { timeZone: "Asia/Kolkata" };
-  const onDay = (t) => new Date(t * 1000).toLocaleDateString("en-IN", { ...IN, day: "numeric", month: "short" });
   const monthOf = (t) => new Date(t * 1000).toLocaleDateString("en-IN", { ...IN, month: "long", year: "numeric" });
   const thisMonth = () => span({ period: "month" })[0]; // its first day
   const fullDay = (d) => new Date(d * 864e5).toLocaleDateString("en-IN", { timeZone: "UTC", day: "numeric", month: "long" });
@@ -276,7 +275,7 @@
   const drawOwing = () => {
     const q = $("k-find").value.trim().toLowerCase(), list = owing.filter((u) => u.name.toLowerCase().includes(q) || u.phone.includes(q)), who = owing.filter((u) => u.owes > 0), when = sent();
     $("k-stats").innerHTML = [["Total udhaar", rupees(who.reduce((s, u) => s + u.owes, 0))], ["People who owe", who.length]].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
-    $("k-rows").innerHTML = list.map((u) => `<li><button type="button" data-a="hisab" data-id="${u.id}"><span><b>${esc(u.name)}</b><span class="size">${u.phone}${u.n ? ` · ${u.n} unpaid since ${onDay(u.since)}` : ""}${when[u.id] ? ` · <span class="ok">Hisab sent ${onDay(when[u.id])}</span>` : ""}</span></span><b class="k-sum">${u.owes < 0 ? `<span class="size">Advance</span> ${rupees(-u.owes)}` : rupees(u.owes)}</b></button></li>`).join("") || `<li class="sub">${q ? "Nobody matches." : "Nobody owes you anything. To add an old notebook amount, tick “Udhaar” for that customer in Customers first."}</li>`;
+    $("k-rows").innerHTML = list.map((u) => `<li><button type="button" data-a="hisab" data-id="${u.id}"><span><b>${esc(u.name)}</b><span class="size">${u.phone}${u.n ? ` · ${u.n} unpaid since ${dayOf(u.since)}` : ""}${when[u.id] ? ` · <span class="ok">Hisab sent ${dayOf(when[u.id])}</span>` : ""}</span></span><b class="k-sum">${u.owes < 0 ? `<span class="size">Advance</span> ${rupees(-u.owes)}` : rupees(u.owes)}</b></button></li>`).join("") || `<li class="sub">${q ? "Nobody matches." : "Nobody owes you anything. To add an old notebook amount, tick “Udhaar” for that customer in Customers first."}</li>`;
   };
   // The unpaid entries up to the chosen day, by month.
   const adding = (h) => {
@@ -287,9 +286,9 @@
   const hisabText = (h) => {
     const { months, total } = adding(h);
     return [`*HISAB, GANPATI MART*\n${h.name}\nTill ${tillLast ? lastDay() : fullDay(dayNo())}`,
-      ...months.map((m) => `*${m.name}*\n${m.list.map((d) => `${onDay(d.created)}, ${d.kind === "order" ? `order ${d.id}` : d.note || "Old hisab"} = ${rupees(d.amount)}`).join("\n")}${months.length > 1 ? `\n${m.name.split(" ")[0]} total = ${rupees(m.sum)}` : ""}`),
+      ...months.map((m) => `*${m.name}*\n${perDay(m.list).map((x) => `${x.day} = ${rupees(x.sum)}`).join("\n")}${months.length > 1 ? `\n${m.name.split(" ")[0]} total = ${rupees(m.sum)}` : ""}`),
       `${h.extra > 0 ? `Already received = ${rupees(h.extra)}\n` : ""}*TOTAL TO PAY = ${rupees(Math.max(0, total))}*`,
-      `${data.shop.upi && total > 0 ? `Pay by UPI to ${data.shop.upi}\n` : ""}See every item in your account: ${location.origin}/#account`].join("\n\n");
+      `${data.shop.upi && total > 0 ? `Pay by UPI to ${data.shop.upi}\n` : ""}See what you bought: ${location.origin}/#account`].join("\n\n");
   };
   const drawHisab = (words = "", bad) => {
     const h = hisab, d = $("edit"), { months, total } = adding(h);
@@ -298,10 +297,10 @@
       <p class="total"><span>${total < 0 ? "Advance with you" : "Total to pay"}</span><b>${rupees(Math.abs(total))}</b></p>
       ${total > 0 ? `<a class="btn main k-send" data-a="hisab-sent" href="${waTo(h.phone, hisabText(h))}" target="_blank" rel="noopener">Send hisab on WhatsApp</a>` : ""}
       <form id="k-paid" novalidate><label for="k-got">Money received ₹</label><div class="k-line"><input id="k-got" type="number" min="1" step="any" inputmode="decimal" value="${total > 0 ? total : ""}"><button class="btn main">Save</button></div><p class="size">Change the amount if they paid only a part. The oldest entries are paid first.</p></form>
-      ${months.map((m) => `<h3><span>${m.name}</span><span>${rupees(m.sum)}</span></h3><ul>${m.list.map((x) => `<li><span>${onDay(x.created)} · ${x.kind === "order" ? `Order ${x.id}` : "Written by you"}<span class="size">${esc(x.note || "Old hisab")}</span></span><span>${rupees(x.amount)}${x.kind === "add" ? `<button type="button" class="k-undo" data-a="hisab-undo" data-id="${x.id}">Remove</button>` : ""}</span></li>`).join("")}</ul>`).join("") || `<p class="sub">Nothing unpaid.</p>`}
+      ${months.map((m) => `<h3><span>${m.name}</span><span>${rupees(m.sum)}</span></h3>${dayRows(m.list, (x) => (x.kind === "add" ? `<button type="button" class="k-undo" data-a="hisab-undo" data-id="${x.id}">Remove</button>` : ""))}`).join("") || `<p class="sub">Nothing unpaid.</p>`}
       ${h.extra > 0 ? `<p class="fee"><span>Money already received</span><span>− ${rupees(h.extra)}</span></p>` : ""}
       <details><summary>Add old notebook or counter udhaar</summary><form id="k-add" novalidate><div class="e-two"><div><label for="k-note">What for</label><input id="k-note" maxlength="100" placeholder="Old notebook hisab"></div><div><label for="k-amount">Amount ₹</label><input id="k-amount" type="number" min="1" step="any" inputmode="decimal"></div></div><label for="k-day">Date</label><div class="k-line"><input id="k-day" type="date" value="${iso(dayNo())}" max="${iso(dayNo())}"><button class="btn main">Add</button></div></form></details>
-      ${h.paid.length ? `<details><summary>Payments received</summary><ul>${h.paid.map((p, i) => `<li><span>${onDay(p.created)}</span><span>${rupees(p.amount)}${i ? "" : `<button type="button" class="k-undo" data-a="hisab-undo" data-id="${p.id}">Undo</button>`}</span></li>`).join("")}</ul></details>` : ""}
+      ${h.paid.length ? `<details><summary>Payments received</summary><ul>${h.paid.map((p, i) => `<li><span>${dayOf(p.created)}</span><span>${rupees(p.amount)}${i ? "" : `<button type="button" class="k-undo" data-a="hisab-undo" data-id="${p.id}">Undo</button>`}</span></li>`).join("")}</ul></details>` : ""}
       <div class="e-end"><button type="button" class="btn" data-a="close">Close</button></div></div>`;
   };
   // Saves one entry, or takes one back, and shows the new hisab. A failed try keeps its key, so trying again can't save it twice.

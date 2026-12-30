@@ -206,6 +206,14 @@ main>.notice{margin:0 0 1rem;max-width:none}
 .how dd{font-weight:400;overflow-wrap:anywhere}
 dt{color:var(--soft)}
 dd{font-weight:700}
+.days>li{display:block!important;padding:0!important;border-bottom:1px solid var(--line)}
+.days summary{display:flex!important;justify-content:space-between;align-items:center;gap:1rem;margin:0!important;padding:0!important}
+.days summary::after{content:"";order:3;width:.5rem;height:.5rem;border:solid var(--soft);border-width:0 2px 2px 0;transform:rotate(45deg);margin:0 .2rem .2rem 0}
+.days [open]>summary::after{transform:rotate(-135deg);margin-bottom:-.2rem}
+.days summary b{margin-left:auto}
+.days details>div{display:flex;justify-content:space-between;gap:1rem;padding:.2rem 0 .7rem;color:var(--soft)}
+.days .size{display:block}
+.days details>div>span:last-child{white-space:nowrap;text-align:right}
 .khata li{display:flex;justify-content:space-between;gap:1rem;padding:.4rem 0}
 .khata li .size{display:block}
 .privacy{margin-top:1rem}

@@ -386,13 +386,20 @@ $("getapp").addEventListener("click", async (e) => {
   if (act === "install" && p) { installer = null; await p.prompt(); $("install")?.remove(); }
 });
 setTimeout(() => { offerApp(); setInterval(offerApp, 10000); }, 5000);
+const dayOf = (t) => new Date(t * 1000).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
+// Unpaid entries as one line a day, with only the date and that day's total. Tapping it opens what was bought. Admin uses this too.
+const perDay = (due) => {
+  const days = new Map();
+  for (const d of due) { const k = Math.floor((d.created + 19800) / 86400); days.set(k, [...(days.get(k) || []), d]); }
+  return [...days.values()].map((list) => ({ day: dayOf(list[0].created), list, sum: list.reduce((s, d) => s + d.amount, 0) }));
+};
+const dayRows = (due, end = () => "") => `<ul class="days">${perDay(due).map((x) => `<li><details><summary><span>${x.day}</span><b>${rupees(x.sum)}</b></summary>${x.list.map((d) => `<div><span>${d.kind === "order" ? `Order ${d.id}` : "Added by the shop"}<span class="size">${esc(d.note || "Old hisab")}</span></span><span>${rupees(d.amount)}${end(d)}</span></div>`).join("")}</details></li>`).join("")}</ul>`;
 // What the customer has not paid yet, so both sides see the same numbers.
 const khataPanel = (h) => !(user.khata || h?.due.length || h?.extra > 0) ? "" : `<div class="panel khata"><h2>Your hisab</h2>${!h ? `<p>It can't be shown right now. Try again later.</p>` : `<p class="total"><span>${h.owes < 0 ? "Advance with the shop" : "Total to pay"}</span><b>${rupees(Math.abs(h.owes))}</b></p>
   ${h.upi ? `<button type="button" class="go" data-act="pay-khata">Pay by UPI</button>` : ""}${h.owes > 0 ? `<p class="hint">Already paid? It clears here once the shop has marked it.</p>` : ""}
-  ${h.due.length ? `<details><summary>See what is unpaid (${h.due.length})</summary><ul>${h.due.map((d) => `<li><span>${dayOf(d.created)}${d.kind === "order" ? `, order ${d.id}` : ""}<span class="size">${esc(d.note || "Old hisab")}</span></span><b>${rupees(d.amount)}</b></li>`).join("")}</ul>${h.extra > 0 ? `<p class="fee"><span>Already received</span><span>− ${rupees(h.extra)}</span></p>` : ""}</details>` : ""}
+  ${h.due.length ? `<details><summary>See what is unpaid</summary>${dayRows(h.due)}${h.extra > 0 ? `<p class="fee"><span>Already received</span><span>− ${rupees(h.extra)}</span></p>` : ""}</details>` : ""}
   ${h.paid.length ? `<details><summary>Your payments</summary><ul>${h.paid.map((p) => `<li><span>${dayOf(p.created)}</span><b>${rupees(p.amount)}</b></li>`).join("")}</ul></details>` : ""}`}
   ${user.khataLink ? `<p class="links"><a href="${esc(user.khataLink)}" target="_blank" rel="noopener">See your Khatabook account</a></p>` : ""}</div>`;
-const dayOf = (t) => new Date(t * 1000).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
 let myHisab = null;
 const accountPage = async () => {
   if (!user) return loginPage() + installPanel();
