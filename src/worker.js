@@ -55,6 +55,7 @@ const UPGRADES = [
   `ALTER TABLE orders ADD COLUMN paid_by INTEGER`, // the 'paid' row that covered this udhaar order
   `ALTER TABLE users ADD COLUMN extra REAL NOT NULL DEFAULT 0`, // money received that hasn't covered a whole order yet
   `ALTER TABLE products ADD COLUMN fam TEXT NOT NULL DEFAULT ''`, // the same in every size of one product, '' = only one size
+  `ALTER TABLE products ADD COLUMN front INTEGER NOT NULL DEFAULT 0`, // above 0 = the owner put it at the top of the home page, smallest number first
   // "Money received" and "Paid" became one tick. Safe to run again: nothing sets paid any more.
   `UPDATE orders SET status = 'done' WHERE paid = 1 AND status NOT IN ('done', 'cancelled')`,
 ];
@@ -227,7 +228,7 @@ async function catalogue(db, fresh) {
   const [shop, cats, prods] = await db.batch([
     db.prepare(`SELECT key, value FROM shop WHERE key IN ('address','hours','phone','whatsapp','fee','upi','closed','closed_note','edit_on','edit_minutes','open_from','open_to','banner','banner_note','banner_to','points','best','best_day')`),
     db.prepare(`SELECT id, name, tint, image FROM categories ORDER BY pos`),
-    db.prepare(`SELECT id, cat, name, hi, size, mrp, price, stock, image, art, checked, fam FROM products ORDER BY pos, rowid`),
+    db.prepare(`SELECT id, cat, name, hi, size, mrp, price, stock, image, art, checked, fam, front FROM products ORDER BY pos, rowid`),
   ]);
   const data = {
     shop: { address: "", hours: "", phone: "", whatsapp: "", fee: "4", upi: "", closed: "", closed_note: "", edit_on: "1", edit_minutes: "10", open_from: "", open_to: "", banner: "", banner_note: "", banner_to: "", points: "", best: "[]", best_day: "", ...Object.fromEntries(shop.results.map((r) => [r.key, r.value])) },
@@ -547,7 +548,7 @@ const routes = {
     if (!sent.length || sent.length > 12) throw new Fail(400, "A product can have 1 to 12 sizes.");
     const list = sent.map((s) => ({ ...productOf({ ...body, ...s }), id: String(s?.id || ""), counted: s && "stock" in s })), [p] = list;
     await needCategory(db, p.cat);
-    const from = (body.id || body.like) && await db.prepare(`SELECT id, fam, art, pos FROM products WHERE id = ?`).bind(String(body.id || body.like)).first();
+    const from = (body.id || body.like) && await db.prepare(`SELECT id, fam, art, pos, front FROM products WHERE id = ?`).bind(String(body.id || body.like)).first();
     if (body.id && !from) throw new Fail(404, "That product no longer exists.");
     const had = body.id ? (await db.prepare(`SELECT id, size FROM products WHERE id = ?1 OR (fam <> '' AND fam = ?2)`).bind(from.id, from.fam).all()).results : [];
     if (list.some((x) => x.id && !had.some((h) => h.id === x.id))) throw new Fail(409, "One of these sizes was deleted meanwhile. Close this and open it again.");
@@ -563,7 +564,7 @@ const routes = {
       ...list.map((x) => (x.id
         // Stock changes only when it was sent, so editing a price can't undo what orders have taken.
         ? db.prepare(`UPDATE products SET cat = ?, name = ?, hi = ?, size = ?, mrp = ?, price = ?, stock = CASE WHEN ? THEN ? ELSE stock END, image = ?, checked = 1, fam = ? WHERE id = ?`).bind(x.cat, x.name, x.hi, x.size, x.mrp, x.price, x.counted ? 1 : 0, x.stock, x.image, fam, x.id)
-        : db.prepare(`INSERT INTO products (id, cat, name, hi, size, mrp, price, stock, image, art, fam, checked, pos) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 1, COALESCE(?12, (SELECT COALESCE(MAX(pos), 0) + 1 FROM products)))`).bind(x.key, x.cat, x.name, x.hi, x.size, x.mrp, x.price, x.stock, x.image, from?.art || "", fam, from ? from.pos : null))),
+        : db.prepare(`INSERT INTO products (id, cat, name, hi, size, mrp, price, stock, image, art, fam, front, checked, pos) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?13, 1, COALESCE(?12, (SELECT COALESCE(MAX(pos), 0) + 1 FROM products)))`).bind(x.key, x.cat, x.name, x.hi, x.size, x.mrp, x.price, x.stock, x.image, from?.art || "", fam, from ? from.pos : null, body.id ? from.front : 0))),
     ]);
     return reply({ id: p.key });
   },
@@ -575,6 +576,15 @@ const routes = {
       .bind(p.cat, p.name, p.hi, p.size, p.mrp, p.price, "stock" in body ? 1 : 0, p.stock, p.image, body.checked ? 1 : 0, id).run();
     if (!r.meta.changes) throw new Fail(404, "That product no longer exists.");
     return reply({ ok: true });
+  },
+  // Puts a product, with all its sizes, at the top of the home page or takes it off.
+  "PUT /api/admin/front/:id": async ({ env, body, id }) => {
+    const { results } = await env.DB.prepare(`SELECT id, fam, front FROM products`).all(), p = results.find((x) => x.id === id), one = (x) => x.fam || x.id;
+    if (!p) throw new Fail(404, "That product no longer exists.");
+    const others = results.filter((x) => x.front && one(x) !== one(p)), front = body.on ? p.front || Math.max(0, ...others.map((x) => x.front)) + 1 : 0;
+    if (body.on && new Set(others.map(one)).size >= 12) throw new Fail(400, "12 products are at the top already. Turn one off first.");
+    await env.DB.prepare(`UPDATE products SET front = ?1 WHERE id = ?2 OR (fam <> '' AND fam = ?3)`).bind(front, id, p.fam).run();
+    return reply({ front });
   },
   // all=1: every size of it.
   "DELETE /api/admin/products/:id": async ({ env, id, url }) => {

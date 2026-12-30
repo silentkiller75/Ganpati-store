@@ -129,18 +129,20 @@ function resift() {
 const known = (ids) => (ids || []).map((id) => byId.get(id)).filter((p) => p && p.stock !== "out");
 const onOffer = () => DB.products.filter((p) => p.mrp > p.price && p.stock !== "out").sort((a, b) => b.mrp - b.price - (a.mrp - a.price));
 const shelf = (title, all, link = "", list = oneEach(all)) => (list.length ? `<section class="row-of"><div class="head"><h2>${title}</h2>${link}</div><ul class="cards row" tabindex="0" aria-label="${title}">${list.slice(0, 12).map(card).join("")}</ul></section>` : "");
-// The offer area on the home page: the owner's own words, or else the biggest discount in the store.
+// The products that the owner put at the top of the home page, in the order they were chosen.
+const atTop = () => DB.products.filter((p) => p.front && p.stock !== "out").sort((a, b) => a.front - b.front);
+// The offer area on the home page: the owner's own words, or else the biggest discount, among the products at the top if there are any.
 const hero = () => {
-  const { banner, banner_note: small, banner_to: to } = DB.shop, offers = oneEach(onOffer()), c = DB.categories.find((x) => x.id === to);
+  const { banner, banner_note: small, banner_to: to } = DB.shop, top = oneEach(atTop()), offers = oneEach(onOffer()).filter((p) => !top.length || p.front), c = DB.categories.find((x) => x.id === to);
   const most = Math.max(0, ...offers.map((p) => Math.round((1 - p.price / p.mrp) * 100)));
   const words = banner ? esc(banner) : !offers.length ? "From our shop to your door" : offers.length === 1 ? `${rupees(offers[0].mrp - offers[0].price)} off ${esc(offers[0].name)}` : `Up to ${most}% off on ${offers.length} products`;
-  const button = c && banner ? `<a class="go" href="#${c.id}">Shop now</a>` : offers.length && (!banner || to === "offers") ? `<a class="go" href="#offers">See the offers</a>` : "";
-  const list = oneEach(c && banner ? inCat(c.id) : offers.length > 1 ? offers : known(DB.shop.best).length > 4 ? known(DB.shop.best) : DB.categories.slice(0, 5).flatMap((x) => inCat(x.id).slice(0, 1)));
+  const button = c && banner ? `<a class="go" href="#${c.id}">Shop now</a>` : offers.length && (!banner || to === "offers") ? `<a class="go" href="#offers">${top.length ? "See all offers" : "See the offers"}</a>` : "";
+  const list = top.length ? top : oneEach(c && banner ? inCat(c.id) : offers.length > 1 ? offers : known(DB.shop.best).length > 4 ? known(DB.shop.best) : DB.categories.slice(0, 5).flatMap((x) => inCat(x.id).slice(0, 1)));
   const photos = list.filter((p) => p.image).slice(0, 3), drawn = list.filter((p) => !p.image).slice(0, 5);
   return `<section class="hero"><div><h1>${words}</h1><p>${banner && small ? esc(small) : `${banner || offers.length ? "" : "Groceries, snacks and everyday needs. "}We deliver, or you collect.`}</p>${button}</div>
-    <div class="hero-pic">${photos.length > 2 || !drawn.length ? `<div class="fan">${photos.map(productArt).join("")}</div>` : categoryArt({}, drawn)}</div></section>${toran()}`;
+    <div class="hero-pic">${photos.length > (top.length ? 0 : 2) || !drawn.length ? `<div class="fan">${photos.map(productArt).join("")}</div>` : categoryArt({}, drawn)}</div></section>${toran()}`;
 };
-const home = () => `${hero()}${notices("store")}${shelf("Buy again", known(user?.again))}${shelf("Best sellers", known(DB.shop.best).length > 3 ? known(DB.shop.best) : [])}
+const home = () => `${hero()}${notices("store")}${shelf("Top picks", atTop())}${shelf("Buy again", known(user?.again))}${shelf("Best sellers", known(DB.shop.best).length > 3 ? known(DB.shop.best) : [])}
   <h2>Shop by category</h2><ul class="cats">${DB.categories.filter((c) => inCat(c.id).length).map((c) =>
   `<li><a href="#${c.id}"><span class="tile" style="--tint:${esc(c.tint)}">${categoryArt(c, oneEach(inCat(c.id)))}</span>${esc(c.name)}</a></li>`).join("")}</ul>
   ${shelf("On offer", onOffer(), `<a href="#offers">See all</a>`)}${installPanel()}`;

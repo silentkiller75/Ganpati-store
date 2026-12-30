@@ -30,6 +30,9 @@
 .a-row .thumb svg,.a-row .thumb img{height:3rem}
 .a-row .what h2{font-size:1.05rem}
 .a-row label span{display:none}
+.a-front{display:inline-flex;align-items:center;gap:.55rem;min-height:2.75rem;font-weight:700;cursor:pointer}
+.is-admin .a-front input[type=checkbox]{appearance:none;flex:none;width:2.6rem;height:1.5rem;margin:0;border-radius:1rem;background:radial-gradient(circle at .75rem 50%,#fff .5rem,transparent .55rem) var(--field);cursor:pointer}
+.is-admin .a-front input[type=checkbox]:checked{background:radial-gradient(circle at calc(100% - .75rem) 50%,#fff .5rem,transparent .55rem) var(--green)}
 .a-cat{display:grid;grid-template-columns:4rem minmax(8rem,22rem) 5rem repeat(4,auto);justify-content:start;gap:.75rem;align-items:center;padding:.6rem .9rem}
 .a-cat .thumb svg,.a-cat .thumb img{height:3.5rem}
 .is-admin .orders{margin-bottom:1rem}

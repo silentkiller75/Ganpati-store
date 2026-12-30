@@ -203,7 +203,7 @@
       body(`${todo ? `<p class="notice">${things(todo)} still ${todo === 1 ? "has" : "have"} a starting price. Correct it, or tick the product and choose “Price is right”. Shoppers see a “prices are being updated” line until all are done.</p>` : ""}
         <div class="a-tools"><input id="a-find" type="search" placeholder="Find a product" aria-label="Find a product" value="${esc(find)}">
           <select id="a-cat" aria-label="Category"><option value="">All categories</option>${data.categories.map((c) => `<option value="${c.id}" ${c.id === inCategory ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
-          <select id="a-only" aria-label="Show">${[["", "All products"], ["check", "Price to check"], ["out", "Out of stock"], ["low", "Low stock"], ["off", "On discount"], ["photo", "No photo"]].map(([k, v]) => `<option value="${k}" ${k === only ? "selected" : ""}>${v}</option>`).join("")}</select>
+          <select id="a-only" aria-label="Show">${[["", "All products"], ["check", "Price to check"], ["out", "Out of stock"], ["low", "Low stock"], ["off", "On discount"], ["front", "At the top of the store"], ["photo", "No photo"]].map(([k, v]) => `<option value="${k}" ${k === only ? "selected" : ""}>${v}</option>`).join("")}</select>
           <button type="button" class="btn main" data-a="new">Add product</button></div>
         <div class="a-bulk"><label><input type="checkbox" id="a-all"> Select all shown</label><span id="a-count"></span>
           <span class="a-off"><input id="a-off" type="number" min="0" max="90" inputmode="decimal" aria-label="Discount percent" placeholder="%"><button type="button" class="btn" data-a="bulk" data-v="discount">Set discount</button></span>
@@ -221,7 +221,7 @@
     shop() {
       const s = data.shop, time = (k, l) => `<div><label for="s-${k}">${l}</label><input id="s-${k}" name="${k}" type="time" value="${s[k]}"></div>`, f = (k, l, t, h) => `<label for="s-${k}">${l}</label><input id="s-${k}" name="${k}" value="${esc(s[k])}" type="${t}" maxlength="300">${h ? `<p class="hint">${h}</p>` : ""}`;
       body(`<form class="panel" id="shop-form">${f("whatsapp", "WhatsApp number for orders", "tel", "Orders open a chat with this number.")}${f("phone", "Phone shown to customers", "tel")}${f("upi", "UPI ID", "text", "For example: name@okaxis. It shows in each hisab, so customers can pay it by UPI. Check it twice: money goes to this ID.")}${f("address", "Address", "text")}${f("hours", "Opening hours", "text", "For example: 7 am to 10 pm, every day")}<div class="e-two even">${time("open_from", "Take orders from")}${time("open_to", "Until")}</div><p class="hint">Outside these times the store takes no orders and tells customers when it opens. Leave both empty to take orders day and night.</p><label for="s-fee">Delivery charge (₹)</label><input id="s-fee" name="fee" type="number" inputmode="decimal" min="0" max="1000" step="any" required value="${esc(s.fee)}"><p class="hint">Added to the total of every order you deliver. Nothing is added when the customer collects it. Type 0 for free delivery.</p><label for="s-points">Delivery points</label><textarea id="s-points" name="points" rows="4" maxlength="1200" placeholder="Boys hostel gate&#10;Girls hostel gate&#10;Main gate">${esc(s.points)}</textarea><p class="hint">Write one on each line, up to 12. Customers tap one instead of typing an address, or choose “Somewhere else”. Leave empty to always ask for an address.</p>
-        <h2 class="a-part">Home page banner</h2><label for="s-banner">Big words</label><input id="s-banner" name="banner" value="${esc(s.banner)}" maxlength="60" placeholder="10% off all atta this week"><p class="hint">Leave this empty and the store shows your biggest discount by itself.</p>
+        <h2 class="a-part">Home page banner</h2><label for="s-banner">Big words</label><input id="s-banner" name="banner" value="${esc(s.banner)}" maxlength="60" placeholder="10% off all atta this week"><p class="hint">Leave this empty and the store writes your biggest discount by itself. To choose the products shown there, turn on “Show at the top” in Products.</p>
         <label for="s-banner_note">Small line</label><input id="s-banner_note" name="banner_note" value="${esc(s.banner_note)}" maxlength="100" placeholder="Till Sunday">
         <label for="s-banner_to">Its button opens</label><select id="s-banner_to" name="banner_to">${[["", "Nothing, no button"], ["offers", "Everything on offer"], ...data.categories.map((c) => [c.id, c.name])].map(([k, v]) => `<option value="${esc(k)}" ${k === s.banner_to ? "selected" : ""}>${esc(v)}</option>`).join("")}</select><p class="hint">These are only words. To lower the prices too, set the discount in Products.</p><button class="go">Save</button></form>
         <div class="panel"><h2>Backup</h2><p>One file with all your products, photos, customers and orders. Keep it in Google Drive or on a computer, and don't share it: it holds your customers' details.</p><p class="sub" id="b-last">${backupLast()}</p><p class="sub" id="b-space">${spaceWords()}</p><button type="button" class="btn main" data-a="backup">Download backup</button></div>`);
@@ -398,10 +398,10 @@
   const shown = () => {
     const words = find.toLowerCase().split(/\s+/).filter(Boolean);
     return data.products.filter((p) => (!inCategory || p.cat === inCategory) && words.every((w) => `${p.name} ${p.hi}`.toLowerCase().includes(w)) &&
-      ({ "": true, check: !p.checked, out: p.stock === 0, low: p.stock !== null && p.stock <= FEW, off: p.price < p.mrp, photo: !p.image })[only]);
+      ({ "": true, check: !p.checked, out: p.stock === 0, low: p.stock !== null && p.stock <= FEW, off: p.price < p.mrp, front: p.front > 0, photo: !p.image })[only]);
   };
   const row = (p) => `<li class="a-row" data-id="${p.id}"><input type="checkbox" data-f="pick" ${picked.has(p.id) ? "checked" : ""} aria-label="Select ${esc(p.name)}"><span class="thumb">${productArt(p)}</span>
-    <div class="what"><h2>${esc(p.name)}</h2><p>${esc(p.size)}${p.size ? " · " : ""}${esc(cat(p.cat))}${p.checked ? "" : ` · <b class="low">price to check</b>`}</p></div>
+    <div class="what"><h2>${esc(p.name)}</h2><p>${esc(p.size)}${p.size ? " · " : ""}${esc(cat(p.cat))}${p.checked ? "" : ` · <b class="low">price to check</b>`}</p>${kin(p)[0] === p ? `<label class="a-front"><input type="checkbox" role="switch" data-f="front" ${p.front ? "checked" : ""} aria-label="Show ${esc(p.name)} at the top of the home page">Show at the top</label>` : ""}</div>
     <label><span>MRP ₹</span><input type="number" data-f="mrp" min="1" step="any" inputmode="decimal" value="${p.mrp}" aria-label="MRP of ${esc(p.name)}"></label>
     <label><span>Discount %</span><input type="number" data-f="off" min="0" max="90" step="any" inputmode="decimal" value="${percent(p)}" aria-label="Discount on ${esc(p.name)}"></label>
     <label><span>Price ₹</span><input type="number" data-f="price" min="1" step="any" inputmode="decimal" value="${p.price}" aria-label="Price of ${esc(p.name)}"></label>
@@ -428,6 +428,11 @@
   const changeRow = async (input) => {
     const li = input.closest(".a-row"), p = data.products.find((x) => x.id === li.dataset.id), f = input.dataset.f;
     if (f === "pick") { input.checked ? picked.add(p.id) : picked.delete(p.id); return counted(); }
+    if (f === "front") {
+      const on = input.checked, r = await run(() => api("PUT", "/admin/front/" + p.id, { on }), `${p.name} ${on ? "is at the top of the home page" : "is off the top"}`);
+      if (r) kin(p).forEach((x) => { x.front = r.front; }); else input.checked = !on;
+      return;
+    }
     const box = (k) => li.querySelector(`[data-f=${k}]`), before = { ...p }, n = Number(input.value);
     if (f === "stock") {
       if (input.validity.badInput || (input.value !== "" && !(Number.isInteger(n) && n >= 0))) { input.value = p.stock ?? ""; return message("Stock must be a whole number, or empty.", true); }

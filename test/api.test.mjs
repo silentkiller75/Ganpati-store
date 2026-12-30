@@ -265,6 +265,27 @@ try {
     await admin.go("DELETE", `/api/admin/products/${jam[1].id}?all=1`);
     assert.deepEqual([(await of("Test Jam")).length, (await of(P[1].name)).length], [0, 1]);
   });
+  await test("top of the home page: the owner's choice, all sizes together, in the order chosen, 12 at most", async () => {
+    const put = (id, on, who = admin) => who.go("PUT", "/api/admin/front/" + id, { on }), seen = async () => (await guest.go("GET", "/api/shop")).products.filter((p) => p.front).sort((x, y) => x.front - y.front).map((p) => p.id);
+    assert.equal((await put(P[3].id, true, a)).status, 401);
+    assert.equal((await put("nothing", true)).status, 404);
+    for (const i of [7, 3, 7]) assert.equal((await put(P[i].id, true)).status, 200); // turning one on twice keeps its place
+    assert.deepEqual(await seen(), [P[7].id, P[3].id]);
+    const size = (size) => ({ size, mrp: 50, price: 50, stock: "" }), base = { cat: P[0].cat, name: "Top Jam", hi: "", image: "" };
+    const { id } = await admin.go("POST", "/api/admin/products", { ...base, sizes: [size("1 kg"), size("2 kg")] });
+    await put(id, true);
+    assert.equal((await seen()).length, 4);
+    // A new size joins the others at the top; a new flavour doesn't.
+    await admin.go("POST", "/api/admin/products", { ...base, id, sizes: [{ ...size("1 kg"), id }, size("3 kg")] });
+    assert.equal((await seen()).length, 5);
+    const other = await admin.go("POST", "/api/admin/products", { ...base, name: "Top Jam 2", like: id, sizes: [size("1 kg")] });
+    assert.equal((await seen()).length, 5);
+    for (let i = 20; i < 29; i++) assert.equal((await put(P[i].id, true)).status, 200);
+    assert.equal((await put(P[30].id, true)).status, 400);
+    for (const x of [P[3].id, P[7].id, id, ...P.slice(20, 29).map((p) => p.id)]) await put(x, false);
+    assert.deepEqual(await seen(), []);
+    for (const x of [id, other.id]) await admin.go("DELETE", `/api/admin/products/${x}?all=1`);
+  });
   await test("delivery charge: ₹4 on orders we deliver, none when collected, owner can change it", async () => {
     const p = P[5], items = [{ id: p.id, qty: 2 }], f = new Browser(), go = (x) => f.go("POST", "/api/orders", { items, address: "12 Temple Road, Pune", ...x });
     await f.go("POST", "/api/signup", { name: "Farah", phone: "9000000003", pin: "482615" });
