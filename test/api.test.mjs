@@ -234,6 +234,37 @@ try {
     await admin.go("DELETE", "/api/admin/products/" + id);
     assert.equal((await admin.go("DELETE", "/api/admin/categories/" + cat)).status, 200);
   });
+  await test("sizes: one product saved at once, each size with its own price and stock", async () => {
+    const save = (x) => admin.go("POST", "/api/admin/products", x), of = async (name) => (await admin.go("GET", "/api/admin/all")).products.filter((p) => p.name === name), base = { cat: P[0].cat, name: "Test Jam", hi: "जैम", image: "" };
+    const s = (size, mrp, more = {}) => ({ size, mrp, price: mrp, stock: "", ...more });
+    for (const sizes of [[], [s("100 g", 50), s("", 90)], [s("100 g", 50), s("100G", 90)], [s("100 g", 50), s("200 g", 0)], Array.from({ length: 13 }, (_, i) => s(i + " g", 5))]) assert.equal((await save({ ...base, sizes })).status, 400);
+    assert.equal((await of("Test Jam")).length, 0); // nothing half saved
+    const { id } = await save({ ...base, like: P[0].id, sizes: [s("500 g", 200), s("100 g", 50, { stock: 4 }), s("200 g", 90)] });
+    let jam = await of("Test Jam");
+    assert.deepEqual(jam.map((p) => [p.size, p.price, p.stock]), [["100 g", 50, 4], ["200 g", 90, null], ["500 g", 200, null]]);
+    assert.ok(jam[0].fam && jam.every((p) => p.fam === jam[0].fam && p.art[0] === P[0].art[0]));
+    // They stand together, right after the product they were copied from.
+    const all = (await guest.go("GET", "/api/shop")).products.map((p) => p.name), at = all.indexOf("Test Jam");
+    assert.deepEqual([all[at - 1], ...all.slice(at, at + 3)], [P[0].name, "Test Jam", "Test Jam", "Test Jam"]);
+    // An order takes only its own size, at its own price. Changing prices later doesn't undo that.
+    const j = new Browser();
+    await j.go("POST", "/api/signup", { name: "Jaya", phone: "9000000010", pin: "482615" });
+    const { order } = await j.go("POST", "/api/orders", { items: [{ id: jam[0].id, qty: 3 }, { id: jam[1].id, qty: 1 }] });
+    assert.deepEqual([order.total, order.items.map((i) => i.size)], [240, ["100 g", "200 g"]]);
+    assert.equal((await save({ ...base, id, name: "Test Jam 2", gone: [jam[2].id], sizes: [{ id: jam[0].id, size: "100 g", mrp: 60, price: 55 }, s("1 kg", 380)] })).status, 200);
+    jam = await of("Test Jam 2");
+    assert.deepEqual(jam.map((p) => [p.size, p.price, p.stock]), [["100 g", 55, 1], ["200 g", 90, null], ["1 kg", 380, null]]); // 200 g wasn't sent, so it stays
+    // Someone else's product can't be pulled in, and a deleted size isn't brought back.
+    assert.equal((await save({ ...base, id: jam[1].id, sizes: [{ ...s("5 g", 5), id: P[1].id }] })).status, 409);
+    assert.equal((await save({ ...base, id: "nothing", sizes: [s("5 g", 5)] })).status, 404);
+    // Down to one size, it is a plain product again.
+    await save({ ...base, id: jam[1].id, gone: [jam[0].id, jam[2].id], sizes: [{ id: jam[1].id, size: "", mrp: 90, price: 90 }] });
+    assert.deepEqual((await of("Test Jam")).map((p) => [p.id, p.fam]), [[jam[1].id, ""]]);
+    await save({ ...base, id: jam[1].id, sizes: [{ id: jam[1].id, size: "200 g", mrp: 90, price: 90 }, s("1 kg", 380)] });
+    assert.equal((await of("Test Jam")).length, 2);
+    await admin.go("DELETE", `/api/admin/products/${jam[1].id}?all=1`);
+    assert.deepEqual([(await of("Test Jam")).length, (await of(P[1].name)).length], [0, 1]);
+  });
   await test("delivery charge: ₹4 on orders we deliver, none when collected, owner can change it", async () => {
     const p = P[5], items = [{ id: p.id, qty: 2 }], f = new Browser(), go = (x) => f.go("POST", "/api/orders", { items, address: "12 Temple Road, Pune", ...x });
     await f.go("POST", "/api/signup", { name: "Farah", phone: "9000000003", pin: "482615" });
@@ -513,7 +544,7 @@ try {
     }
     const all = (await admin.go("GET", "/api/admin/orders")).orders.filter((o) => o.phone === "9123456780").map((o) => o.no);
     assert.deepEqual(seen, all);
-    assert.equal((await admin.go("GET", "/api/admin/customers?skip=1")).customers.length, 5);
+    assert.equal((await admin.go("GET", "/api/admin/customers?skip=1")).customers.length, 6);
   });
   await test("log out works, and nobody can delete an account", async () => {
     const old = { ...a.jar };
