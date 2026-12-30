@@ -225,12 +225,26 @@ try {
     await admin.go("DELETE", "/api/admin/products/" + id);
     assert.equal((await admin.go("DELETE", "/api/admin/categories/" + cat)).status, 200);
   });
-  await test("delivery line: there by default, owner can change or remove it", async () => {
-    assert.match((await guest.go("GET", "/api/shop")).shop.delivery, /₹4 to ₹5/);
-    for (const delivery of ["Free delivery", ""]) {
-      assert.equal((await admin.go("PUT", "/api/admin/shop", { delivery })).status, 200);
-      assert.equal((await guest.go("GET", "/api/shop")).shop.delivery, delivery);
-    }
+  await test("delivery charge: ₹4 on orders we deliver, none when collected, owner can change it", async () => {
+    const p = P[5], items = [{ id: p.id, qty: 2 }], f = new Browser(), go = (x) => f.go("POST", "/api/orders", { items, address: "12 Temple Road, Pune", ...x });
+    await f.go("POST", "/api/signup", { name: "Farah", phone: "9000000003", pin: "482615" });
+    assert.equal((await guest.go("GET", "/api/shop")).shop.fee, 4);
+    const { order } = await go({ deliver: true, seen: p.price * 2 + 4 });
+    assert.deepEqual([order.total, order.fee], [p.price * 2 + 4, 4]);
+    await admin.go("PUT", "/api/admin/orders/" + order.no, { verified: true });
+    assert.equal((await go({ deliver: true, seen: p.price * 2 })).status, 409);
+    assert.deepEqual([(await go({ deliver: false })).order].map((o) => [o.total, o.fee]), [[p.price * 2, 0]]);
+    // Changing the order to collecting it takes the charge off again.
+    const now = await f.go("PUT", "/api/orders/" + order.no, { items, deliver: false });
+    assert.deepEqual([now.order.total, now.order.fee], [p.price * 2, 0]);
+    for (const fee of ["-1", "x", 5000]) assert.equal((await admin.go("PUT", "/api/admin/shop", { fee })).status, 400);
+    assert.equal((await admin.go("PUT", "/api/admin/shop", { fee: "10" })).status, 200);
+    await admin.go("PUT", "/api/admin/shop", {}); // an old admin page that doesn't know the charge leaves it alone
+    const ten = (await go({ deliver: true })).order;
+    assert.equal(ten.total, p.price * 2 + 10);
+    const seen = (await admin.go("GET", "/api/admin/orders")).orders;
+    assert.deepEqual([order.no, ten.no].map((no) => seen.find((o) => o.no === no).fee), [0, 10]);
+    await admin.go("PUT", "/api/admin/shop", { fee: 4 });
   });
   await test("delivery address: needed for delivery, saved for next time, private", async () => {
     const items = [{ id: P[5].id, qty: 1 }];
@@ -349,8 +363,10 @@ try {
     const live = (await admin.go("GET", "/api/admin/orders")).orders.filter((o) => o.status !== "cancelled");
     const day = Math.floor((Date.now() / 1000 + 19800) / 86400);
     for (const from of [day, day - 6, day - 365]) {
-      const r = await admin.go("GET", `/api/admin/report?from=${from}&to=${day + 1}`), want = live.reduce((s, o) => s + o.total, 0);
-      for (const list of [r.days, r.hours, r.pays, r.top]) assert.equal(Math.round(list.reduce((s, x) => s + x.sales, 0)), Math.round(want));
+      const r = await admin.go("GET", `/api/admin/report?from=${from}&to=${day + 1}`), want = live.reduce((s, o) => s + o.total, 0), fees = live.reduce((s, o) => s + o.fee, 0);
+      assert.ok(fees > 0); // sales include delivery charges, the products' own sales don't
+      assert.equal(Math.round(r.top.reduce((s, x) => s + x.sales, 0)), Math.round(want - fees));
+      for (const list of [r.days, r.hours, r.pays]) assert.equal(Math.round(list.reduce((s, x) => s + x.sales, 0)), Math.round(want));
       assert.equal(r.days.reduce((s, x) => s + x.orders, 0), live.length);
       assert.ok(r.cancelled >= 1);
       assert.equal(r.before.orders, 0);
@@ -403,7 +419,7 @@ try {
     }
     const all = (await admin.go("GET", "/api/admin/orders")).orders.filter((o) => o.phone === "9123456780").map((o) => o.no);
     assert.deepEqual(seen, all);
-    assert.equal((await admin.go("GET", "/api/admin/customers?skip=1")).customers.length, 3);
+    assert.equal((await admin.go("GET", "/api/admin/customers?skip=1")).customers.length, 4);
   });
   await test("log out works, and nobody can delete an account", async () => {
     const old = { ...a.jar };

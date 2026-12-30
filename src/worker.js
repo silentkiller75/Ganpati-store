@@ -5,7 +5,6 @@ import { CATEGORIES, PRODUCTS } from "./seed.js";
 const DAY = 86400;
 const CUSTOMER_DAYS = 60, ADMIN_DAYS = 7;
 // Shown after the total on every order. The owner can change it in Shop details.
-const DELIVERY = "Delivery charge of ₹4 to ₹5 will be added after the order.";
 const STATUSES = ["new", "done", "cancelled"]; // done = delivered and paid. Older versions also had packed and sent; both count as new.
 const IST = 19800; // reports use Indian days
 
@@ -27,7 +26,6 @@ const TABLES = [
 ];
 
 // Changes made after the first version went live. Each is added once; data already there is kept.
-const SCHEMA = "7";
 const UPGRADES = [
   `ALTER TABLE users ADD COLUMN address TEXT NOT NULL DEFAULT ''`,
   `ALTER TABLE users ADD COLUMN khata INTEGER NOT NULL DEFAULT 0`, // 1 = may buy on udhaar
@@ -46,7 +44,10 @@ const UPGRADES = [
   `CREATE TABLE IF NOT EXISTS pushes (endpoint TEXT PRIMARY KEY, tag TEXT NOT NULL, created INTEGER NOT NULL)`, // the owner's devices that get order alerts
   `ALTER TABLE users ADD COLUMN app INTEGER NOT NULL DEFAULT 0`, // 1 = has opened the installed app while logged in
   `CREATE INDEX IF NOT EXISTS orders_open ON orders (no) WHERE status NOT IN ('done', 'cancelled')`,
+  `ALTER TABLE orders ADD COLUMN fee REAL NOT NULL DEFAULT 0`, // the delivery charge, already part of total
 ];
+// Counts the changes, so adding one above is enough for every existing database to get it.
+const SCHEMA = "u" + UPGRADES.length;
 
 class Fail extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -204,12 +205,12 @@ let cached = { at: 0 };
 async function catalogue(db, fresh) {
   if (!fresh && Date.now() - cached.at < 10000) return cached.data;
   const [shop, cats, prods] = await db.batch([
-    db.prepare(`SELECT key, value FROM shop WHERE key IN ('address','hours','phone','whatsapp','delivery','upi','closed','closed_note','edit_on','edit_minutes','open_from','open_to','banner','banner_note','banner_to','best','best_day')`),
+    db.prepare(`SELECT key, value FROM shop WHERE key IN ('address','hours','phone','whatsapp','fee','upi','closed','closed_note','edit_on','edit_minutes','open_from','open_to','banner','banner_note','banner_to','best','best_day')`),
     db.prepare(`SELECT id, name, tint, image FROM categories ORDER BY pos`),
     db.prepare(`SELECT id, cat, name, hi, size, mrp, price, stock, image, art, checked FROM products ORDER BY pos`),
   ]);
   const data = {
-    shop: { address: "", hours: "", phone: "", whatsapp: "", delivery: DELIVERY, upi: "", closed: "", closed_note: "", edit_on: "1", edit_minutes: "10", open_from: "", open_to: "", banner: "", banner_note: "", banner_to: "", best: "[]", best_day: "", ...Object.fromEntries(shop.results.map((r) => [r.key, r.value])) },
+    shop: { address: "", hours: "", phone: "", whatsapp: "", fee: "4", upi: "", closed: "", closed_note: "", edit_on: "1", edit_minutes: "10", open_from: "", open_to: "", banner: "", banner_note: "", banner_to: "", best: "[]", best_day: "", ...Object.fromEntries(shop.results.map((r) => [r.key, r.value])) },
     categories: cats.results,
     products: prods.results.map((p) => ({ ...p, art: p.art ? JSON.parse(p.art) : null })),
   };
@@ -236,7 +237,7 @@ const resting = ({ open_from: from, open_to: to }) => {
   return from < to ? t < from || t >= to : t < from && t >= to;
 };
 const closedNow = (shop) => (shop.closed ? { closed: true, closed_note: shop.closed_note } : resting(shop) ? { closed: true, closed_note: `Opens at ${clockWords(shop.open_from)}.` } : { closed: false, closed_note: "" });
-const forShoppers = (d) => ({ ...d, shop: { ...d.shop, ...closedNow(d.shop), best: JSON.parse(d.shop.best), best_day: undefined, upi: !!d.shop.upi, editMinutes: d.shop.edit_on ? +d.shop.edit_minutes : 0 }, products: d.products.map(({ checked, stock, ...p }) => ({ ...p, stock: stock === null || stock > 5 ? "in" : stock > 0 ? "low" : "out", max: stock === null ? 50 : Math.min(stock, 50) })),
+const forShoppers = (d) => ({ ...d, shop: { ...d.shop, ...closedNow(d.shop), best: JSON.parse(d.shop.best), best_day: undefined, upi: !!d.shop.upi, fee: +d.shop.fee, editMinutes: d.shop.edit_on ? +d.shop.edit_minutes : 0 }, products: d.products.map(({ checked, stock, ...p }) => ({ ...p, stock: stock === null || stock > 5 ? "in" : stock > 0 ? "low" : "out", max: stock === null ? 50 : Math.min(stock, 50) })),
   pricesChecked: d.products.every((p) => p.checked) });
 
 // Seconds left in which the customer may still change this order. Confirmed money ends it at once.
@@ -244,7 +245,7 @@ const editFor = (o, shop) => (shop.edit_on && o.status === "new" && !o.paid && !
 const orderOut = (shop) => (o) => ({ ...o, items: JSON.parse(o.items), status: STATUSES.includes(o.status) ? o.status : "new", editFor: editFor(o, shop) });
 const TAKE = `UPDATE products SET stock = stock - (SELECT json_extract(value,'$.qty') FROM json_each(?1) WHERE json_extract(value,'$.id') = products.id)
   WHERE stock IS NOT NULL AND id IN (SELECT json_extract(value,'$.id') FROM json_each(?1))`;
-const ORDER = "no, items, total, note, status, address, pay, paid, noted, edited, created", PAGE = 20;
+const ORDER = "no, items, total, fee, note, status, address, pay, paid, noted, edited, created", PAGE = 20;
 const OPEN = `status NOT IN ('done', 'cancelled')`;
 // What a customer still owes on udhaar through this site.
 const OWES = `(SELECT COALESCE(SUM(total), 0) FROM orders WHERE user_id = ?2 AND pay = 'khata' AND ${OPEN})`;
@@ -286,15 +287,16 @@ async function readOrder(env, u, body, held = new Map(), no = 0) {
   if (!items.length && !note) throw new Fail(400, "Your cart is empty.");
   const left = (p) => p.stock + (held.get(p.id) || 0), short = products.filter((p) => p.stock !== null && want.get(p.id) > left(p));
   if (short.length) throw new Fail(409, `Not enough left: ${short.map((p) => `${p.name} (${left(p)})`).join(", ")}.`);
-  const total = Math.round(items.reduce((s, i) => s + i.price * i.qty, 0) * 100) / 100;
+  const fee = address && items.length ? +shop.fee : 0; // nothing is charged when the customer collects it
+  const total = Math.round((items.reduce((s, i) => s + i.price * i.qty, 0) + fee) * 100) / 100;
   // The customer agreed to the total on their screen, so a new price is shown to them first.
-  if (typeof body.seen === "number" && body.seen !== total) throw new Fail(409, "Prices have changed. Check the new total, then try again.");
-  if (!u.verified && total > FIRST_MAX) throw new Fail(409, `Your order can be up to ₹${FIRST_MAX.toLocaleString("en-IN")} until the shop has checked your number. Remove something, or message the shop on WhatsApp.`);
+  if (typeof body.seen === "number" && body.seen !== total) throw new Fail(409, "Prices have changed. Check the new total, then try again. If this comes back, reload the page.");
+  if (!u.verified && total - fee > FIRST_MAX) throw new Fail(409, `Your order can be up to ₹${FIRST_MAX.toLocaleString("en-IN")} until the shop has checked your number. Remove something, or message the shop on WhatsApp.`);
   if (pay === "khata" && u.khata_limit !== null) {
     const { n } = await env.DB.prepare(`SELECT COALESCE(SUM(total), 0) AS n FROM orders WHERE user_id = ? AND pay = 'khata' AND ${OPEN} AND no <> ?`).bind(u.id, no).first();
     if (n + total > u.khata_limit) throw new Fail(409, `This is more than your udhaar limit. You have ₹${Math.max(0, Math.floor(u.khata_limit - n))} left. Remove something, or pay another way.`);
   }
-  return { items, json: JSON.stringify(items), total, note, address, pay, shop };
+  return { items, json: JSON.stringify(items), total, fee, note, address, pay, shop };
 }
 
 const routes = {
@@ -385,7 +387,7 @@ const routes = {
     let res;
     try { res = await saveOrder(env, [
       env.DB.prepare(`${TAKE} AND ${mayOrder("?3", "?4")}`).bind(o.json, u.id, o.total, o.pay),
-      env.DB.prepare(`INSERT INTO orders (user_id, name, phone, items, total, note, created, address, pay, key) SELECT ?2, ?3, ?4, ?1, ?5, ?6, ?7, ?8, ?9, ?10 WHERE ${mayOrder("?5", "?9")} RETURNING no`).bind(o.json, u.id, u.name, u.phone, o.total, o.note, created, o.address, o.pay, key),
+      env.DB.prepare(`INSERT INTO orders (user_id, name, phone, items, total, note, created, address, pay, key, fee) SELECT ?2, ?3, ?4, ?1, ?5, ?6, ?7, ?8, ?9, ?10, ?11 WHERE ${mayOrder("?5", "?9")} RETURNING no`).bind(o.json, u.id, u.name, u.phone, o.total, o.note, created, o.address, o.pay, key, o.fee),
       env.DB.prepare(`UPDATE users SET address = ?1 WHERE id = ?2 AND ?1 <> ''`).bind(o.address, u.id),
     ]); } catch (e) {
       const twin = await already();
@@ -396,7 +398,7 @@ const routes = {
     if (twin) return twin;
     if (!res[1].results.length) throw new Fail(409, u.verified ? "Your order could not be placed. Reload the page and try again." : `Your first order is waiting. Send it to the shop on WhatsApp from ${u.phone}. You can order again once the shop has checked your number.`);
     if (JSON.parse(o.shop.best).length < 8) ctx?.waitUntil(findBest(env.DB)); // a new shop fills its list at once
-    const order = { no: res[1].results[0].no, items: o.items, total: o.total, note: o.note, status: "new", address: o.address, pay: o.pay, paid: 0, noted: 0, edited: 0, created };
+    const order = { no: res[1].results[0].no, items: o.items, total: o.total, fee: o.fee, note: o.note, status: "new", address: o.address, pay: o.pay, paid: 0, noted: 0, edited: 0, created };
     ctx?.waitUntil(alertOwner(env, url.origin));
     return reply({ order: { ...order, editFor: editFor(order, o.shop) }, upi: o.pay === "upi" ? o.shop.upi : "" });
   },
@@ -416,10 +418,10 @@ const routes = {
     const res = await saveOrder(env, [
       putBack(env.DB, `AND ${still}`).bind(...same5),
       env.DB.prepare(`${TAKE.replaceAll("?1", "?6")} AND EXISTS (SELECT 1 FROM orders o WHERE o.no = ?1 AND ?2 = 'new' AND ${still})`).bind(...same5, o.json),
-      env.DB.prepare(`UPDATE orders AS o SET items = ?6, total = ?4, note = ?7, address = ?8, pay = ?5, edited = ?9 WHERE no = ?1 AND status = ?2 AND ${still}`).bind(...same5, o.json, o.note, o.address, edited),
+      env.DB.prepare(`UPDATE orders AS o SET items = ?6, total = ?4, note = ?7, address = ?8, pay = ?5, edited = ?9, fee = ?10 WHERE no = ?1 AND status = ?2 AND ${still}`).bind(...same5, o.json, o.note, o.address, edited, o.fee),
     ]);
     if (!res[2].meta.changes) throw new Fail(409, "This order can't be changed any more. Please message the shop.");
-    const order = { no, items: o.items, total: o.total, note: o.note, status: "new", address: o.address, pay: o.pay, paid: 0, noted: 0, edited, created: old.created };
+    const order = { no, items: o.items, total: o.total, fee: o.fee, note: o.note, status: "new", address: o.address, pay: o.pay, paid: 0, noted: 0, edited, created: old.created };
     ctx?.waitUntil(alertOwner(env, url.origin));
     return reply({ order: { ...order, editFor: editFor(order, o.shop) }, upi: o.pay === "upi" ? o.shop.upi : "" });
   },
@@ -533,9 +535,14 @@ const routes = {
     if (whatsapp && !/^\d{11,15}$/.test(whatsapp)) throw new Fail(400, "Enter the full WhatsApp number.");
     const upi = text(body.upi, 100, "UPI ID");
     if (upi && !/^[\w.-]{2,}@[a-z][a-z0-9]+$/i.test(upi)) throw new Fail(400, "That UPI ID doesn't look right. It should be like name@bank.");
-    const v = { upi, address: text(body.address, 300, "Address"), hours: text(body.hours, 120, "Hours"), phone: text(body.phone, 30, "Phone"), whatsapp, delivery: text(body.delivery, 200, "Delivery line"), open_from: timeOf(body.open_from), open_to: timeOf(body.open_to) };
+    const v = { upi, address: text(body.address, 300, "Address"), hours: text(body.hours, 120, "Hours"), phone: text(body.phone, 30, "Phone"), whatsapp, open_from: timeOf(body.open_from), open_to: timeOf(body.open_to) };
     if (!v.open_from !== !v.open_to) throw new Fail(400, "Fill both order times, or leave both empty.");
     if (v.open_from && v.open_from === v.open_to) throw new Fail(400, "The two order times can't be the same.");
+    if (body.fee !== undefined) {
+      const fee = Number(body.fee);
+      if (!(fee >= 0 && fee <= 1000)) throw new Fail(400, "Type the delivery charge in rupees, from 0 to 1000.");
+      v.fee = String(Math.round(fee * 100) / 100);
+    }
     if (body.banner !== undefined) {
       Object.assign(v, { banner: text(body.banner, 60, "Banner"), banner_note: text(body.banner_note, 100, "Small line"), banner_to: String(body.banner_to || "") });
       if (v.banner_to && v.banner_to !== "offers" && !await env.DB.prepare(`SELECT 1 FROM categories WHERE id = ?`).bind(v.banner_to).first()) throw new Fail(400, "Choose the banner's category again.");
@@ -621,7 +628,7 @@ const routes = {
     if (day("to")) { const t = day("to") * DAY - IST; add("o.no <= (SELECT no FROM orders WHERE created < ? ORDER BY created DESC LIMIT 1) + 50 AND +o.created < ?", t, t); }
     if (extra) add(extra.replace(/^AND /, ""));
     if (open) add(`o.${OPEN}`);
-    const all = where.join(" AND "), list = env.DB.prepare(`SELECT o.no, o.name, o.phone, o.items, o.total, o.note, o.status, o.address, o.pay, o.paid, o.noted, o.edited, o.created, COALESCE(u.khata_link, '') AS khata_link, COALESCE(u.verified, 0) AS verified, COALESCE(u.blocked, 0) AS blocked
+    const all = where.join(" AND "), list = env.DB.prepare(`SELECT o.no, o.name, o.phone, o.items, o.total, o.fee, o.note, o.status, o.address, o.pay, o.paid, o.noted, o.edited, o.created, COALESCE(u.khata_link, '') AS khata_link, COALESCE(u.verified, 0) AS verified, COALESCE(u.blocked, 0) AS blocked
       FROM orders o LEFT JOIN users u ON u.id = o.user_id ${all || before ? "WHERE" : ""} ${[all, before ? "o.no < ?" : ""].filter(Boolean).join(" AND ")} ORDER BY o.no DESC LIMIT 50`).bind(...given, ...(before ? [before] : []));
     if (before) return reply({ orders: (await list.all()).results.map(orderOut(shop)) }); // older pages need no totals
     const counted = all && !(open && where.length === 1); // the plain lists have their totals already

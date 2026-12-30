@@ -214,7 +214,7 @@ const productSheet = (p) => {
     <div class="s-foot"><div class="ctl" data-ctl="${p.id}">${control(p)}</div><a class="go plain" href="#cart" id="s-cart"></a></div>`;
 };
 const cartSheet = () => `<div class="s-main"><h2>Your cart</h2><ul class="lines">${lines()}</ul></div>
-  <div class="s-foot stack"><p class="total"><span>Total</span><b>${rupees(total())}</b></p>${saved() > 0 ? `<p class="ok">You save ${rupees(saved())}</p>` : ""}<a class="go" href="#cart">Go to checkout</a></div>`;
+  <div class="s-foot stack"><p class="total"><span>Items</span><b>${rupees(total())}</b></p>${saved() > 0 ? `<p class="ok">You save ${rupees(saved())}</p>` : ""}<a class="go" href="#cart">Go to checkout</a></div>`;
 function drawSheet() {
   const p = byId.get(showing.id), at = sheet.querySelector(".s-main")?.scrollTop || 0;
   sheet.className = showing.cart ? "is-cart" : "";
@@ -264,7 +264,8 @@ function fly(from) {
 
 // ---- cart and orders ----
 const forDelivery = (o) => o.address !== ""; // "" means the customer collects it
-const deliveryLine = (o) => (DB.shop.delivery && forDelivery(o) ? `<p class="delivery">${esc(DB.shop.delivery)}</p>` : "");
+const feeLine = (fee) => (fee ? `<p class="fee"><span>Delivery charge</span><span>${rupees(fee)}</span></p>` : "");
+const fee = () => (deliver && cart.size ? DB.shop.fee : 0); // added to the cart's total only when we deliver
 const PAY = { cod: "Cash on delivery", upi: "UPI in advance", khata: "Udhaar" };
 const payName = (o) => (o.pay === "cod" && !forDelivery(o) ? "Cash at the shop" : PAY[o.pay]) + (o.pay === "upi" ? (o.paid || o.status === "done" ? ", paid" : ", not confirmed yet") : "");
 const payChoices = () => ["cod", ...(DB.shop.upi ? ["upi"] : []), ...(user?.khata ? ["khata"] : [])];
@@ -273,7 +274,7 @@ const fullNote = () => [wanted.size ? "Please get when in stock: " + [...wanted]
 const waLink = (o) => {
   const lines = [`Hello Ganpati Mart, this is ${o.edited ? "my changed order" : "order"} ${o.no} from ${user.name} (${user.phone}):`,
     ...o.items.map((i) => `- ${i.name}${i.size ? ` (${i.size})` : ""} x ${i.qty}: ${rupees(i.price * i.qty)}`),
-    ...(o.items.length ? [`Total: ${rupees(o.total)}`] : []), ...(DB.shop.delivery && forDelivery(o) ? [DB.shop.delivery] : []),
+    ...(o.fee ? [`Delivery charge: ${rupees(o.fee)}`] : []), ...(o.items.length ? [`Total: ${rupees(o.total)}`] : []),
     ...(o.address === null ? [] : [o.address ? "Deliver to: " + o.address : "I will collect it from the shop."]), "Payment: " + payName(o), ...(o.note ? ["Note: " + o.note] : [])];
   return `https://wa.me/${DB.shop.whatsapp}?text=${encodeURIComponent(lines.join("\n")).replace(/'/g, "%27")}`;
 };
@@ -281,7 +282,7 @@ const waLink = (o) => {
 const openChat = (link) => { if (window.top === window) location.href = link; else window.open(link, "_blank", "noopener"); };
 const pickChat = () => (DB.shop.whatsapp ? "" : " WhatsApp will ask you to pick the shop's chat.");
 const radio = (name, value, now, label, hint) => `<label class="pick"><input type="radio" name="${name}" value="${value}" ${value === now ? "checked" : ""}><span>${label}${hint ? `<small>${hint}</small>` : ""}</span></label>`;
-const checkout = () => `<fieldset><legend>How do you want it?</legend>${radio("deliver", "yes", deliver ? "yes" : "no", "Deliver it")}${radio("deliver", "no", deliver ? "yes" : "no", "I'll collect it")}</fieldset>
+const checkout = () => `<fieldset><legend>How do you want it?</legend>${radio("deliver", "yes", deliver ? "yes" : "no", "Deliver it", DB.shop.fee ? `${rupees(DB.shop.fee)} delivery charge` : "")}${radio("deliver", "no", deliver ? "yes" : "no", "I'll collect it")}</fieldset>
   ${deliver ? `<label for="address">Delivery address</label><textarea id="address" rows="3" maxlength="300" autocomplete="street-address" placeholder="House, street, area, landmark">${esc(address)}</textarea>` : ""}
   <fieldset><legend>How will you pay?</legend>${payChoices().map((k) => radio("pay", k, payChoices().includes(pay) ? pay : "cod", k === "cod" && !deliver ? "Cash at the shop" : PAY[k],
     { cod: "", upi: "Pay with any UPI app right after you order.", khata: "Added to your account with the shop." }[k])).join("")}</fieldset>`;
@@ -297,7 +298,7 @@ const cartPage = () => {
   if (editing && !cart.size) return `<h1>${title}</h1>${news}<div class="empty"><p>An order needs at least one item. To cancel it, message the shop.</p><a class="go" href="#store">Browse the store</a>${keep}</div>`;
   if (!cart.size && !wanted.size) return `<h1>Your cart</h1>${news}<div class="empty"><p>Your cart is empty.</p><a class="go" href="#store">Browse the store</a></div>`;
   return `<h1>${title}</h1>${news}<div class="cart"><ul class="lines">${lines()}</ul>
-  <aside class="bill"><p class="total"><span>Total</span><b>${rupees(total())}</b></p>${DB.pricesChecked ? "" : `<p class="hint" id="sample">Prices are being updated. The shop will confirm your total.</p>`}${deliveryLine({ address: deliver ? null : "" })}${saved() > 0 ? `<p class="ok">You save ${rupees(saved())}</p>` : ""}
+  <aside class="bill">${fee() ? `<p class="fee"><span>Items</span><span>${rupees(total())}</span></p>` : ""}${feeLine(fee())}<p class="total"><span>Total</span><b>${rupees(total() + fee())}</b></p>${DB.pricesChecked ? "" : `<p class="hint" id="sample">Prices are being updated. The shop will confirm your total.</p>`}${saved() > 0 ? `<p class="ok">You save ${rupees(saved())}</p>` : ""}
     ${checkout()}
     <label for="note">Anything else?</label><textarea id="note" rows="3" maxlength="300" placeholder="A brand, a size, something not listed">${esc(note)}</textarea>
     ${DB.shop.closed ? `<p class="notice">${closedText()}</p>` : user ? `<button type="button" class="go" data-act="place">${editing ? "Save changes and send" : "Place order on WhatsApp"}</button><p class="error" id="error" role="alert"></p><p class="hint">${editing ? "Uses today's prices. WhatsApp opens with the new list. Press send there." : `WhatsApp opens with your order typed. Press send there.${DB.shop.editMinutes ? ` You can change it for ${DB.shop.editMinutes} ${DB.shop.editMinutes === 1 ? "minute" : "minutes"}.` : ""}`}</p>`
@@ -306,10 +307,11 @@ const cartPage = () => {
 };
 const STATUS = { new: "Placed", done: "Paid", cancelled: "Cancelled" };
 const clock = (t) => new Date(t).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
+// Only a new customer can send a waiting order again: they can't order more until the shop has seen its message.
 const orderCard = (o) => `<li class="order"><div class="order-top"><h2>Order ${o.no}</h2><span class="status ${o.status}">${STATUS[o.status]}</span></div><p class="sub">${when(o.created)}</p>
   <ul>${o.items.map((i) => `<li><span>${esc(i.name)} <span class="size">${esc(i.size)} × ${i.qty}</span></span><b>${rupees(i.price * i.qty)}</b></li>`).join("")}</ul>
-  ${o.note ? `<p class="size">${esc(o.note)}</p>` : ""}<p class="total"><span>Total</span><b>${rupees(o.total)}</b></p>${deliveryLine(o)}${howLines(o)}
-  <p class="links">${o.items.length ? `<button type="button" data-act="again" data-no="${o.no}">Order again</button>` : ""}${o.status === "cancelled" ? "" : `<a href="${waLink(o)}" target="_blank" rel="noopener">Send on WhatsApp</a>${Date.now() < o.until ? `<button type="button" data-act="edit" data-no="${o.no}">Change order (until ${clock(o.until)})</button>` : ""}${o.pay === "upi" && !o.paid && o.status === "new" && upi ? `<button type="button" data-act="payNow" data-no="${o.no}">Pay by UPI</button>` : ""}`}</p></li>`;
+  ${o.note ? `<p class="size">${esc(o.note)}</p>` : ""}${feeLine(o.fee)}<p class="total"><span>Total</span><b>${rupees(o.total)}</b></p>${howLines(o)}
+  <p class="links">${o.items.length ? `<button type="button" data-act="again" data-no="${o.no}">Order again</button>` : ""}${o.status === "cancelled" ? "" : `${o.status === "new" && !user.verified ? `<a href="${waLink(o)}" target="_blank" rel="noopener">Send on WhatsApp</a>` : ""}${Date.now() < o.until ? `<button type="button" data-act="edit" data-no="${o.no}">Change order (until ${clock(o.until)})</button>` : ""}${o.pay === "upi" && !o.paid && o.status === "new" && upi ? `<button type="button" data-act="payNow" data-no="${o.no}">Pay by UPI</button>` : ""}`}</p></li>`;
 const placedPage = (o) => `<div class="done"><h1>Order ${o.no} is ${o.edited ? "changed" : "saved"}</h1><p>${o.edited ? "Press send in WhatsApp, so the shop gets the new list." : "Press send in WhatsApp, so the shop starts on it."}${user && !user.verified ? ` <b>Send it from ${user.phone}.</b> The shop packs your order only after it arrives from this number.` : ""}${pickChat()}</p>
   <a class="go" href="${waLink(o)}" target="_blank" rel="noopener">Open WhatsApp</a>${o.pay === "upi" && upi ? `<button type="button" class="go plain" data-act="payNow" data-no="${o.no}">Then pay ${rupees(o.total)} by UPI</button>` : ""}</div>`;
 // The QR code is made on this device. Nothing here can see whether the money arrived: the shop checks its UPI app.
@@ -321,7 +323,7 @@ async function showPay(o) {
   const d = $("pay");
   d.innerHTML = `<h2>Pay ${rupees(o.total)}</h2><p>Scan with any UPI app. The amount is filled in.</p><div class="qr" role="img" aria-label="UPI QR code for ${rupees(o.total)}">${qr.createSvgTag({ cellSize: 4, margin: 16, scalable: true })}</div>
     <p>On this phone? <a href="${esc(link)}">Open your UPI app</a>, or pay to this UPI ID:</p><p class="upi"><b>${esc(upi)}</b><button type="button" class="btn" data-copy="${esc(upi)}">Copy</button></p>
-    ${deliveryLine(o)}<p class="hint">After paying, send the payment screenshot to the shop on WhatsApp. Your order shows as paid once the shop has checked it.</p><button type="button" class="go" data-close>Done</button>`;
+    <p class="hint">After paying, send the payment screenshot to the shop on WhatsApp. Your order shows as paid once the shop has checked it.</p><button type="button" class="go" data-close>Done</button>`;
   d.showModal();
 }
 const timed = (list) => { for (const o of list) o.until = Date.now() + o.editFor * 1000; return list; };
@@ -458,7 +460,7 @@ const actions = {
       const same = JSON.stringify(body);
       if (sent?.same !== same || sent.at < Date.now() - 3600000) sent = { same, key: crypto.randomUUID(), at: Date.now() };
       save(); // kept, so that it holds even if the page is reloaded
-      const { order } = await api(editing ? "PUT" : "POST", "/orders" + (editing ? "/" + editing.no : ""), { ...body, key: sent.key, seen: Math.round(total() * 100) / 100 });
+      const { order } = await api(editing ? "PUT" : "POST", "/orders" + (editing ? "/" + editing.no : ""), { ...body, key: sent.key, seen: Math.round((total() + fee()) * 100) / 100 });
       sent = null;
       justPlaced = order;
       if (order.address) user.address = order.address;
