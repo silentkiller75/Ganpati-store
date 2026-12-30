@@ -271,12 +271,19 @@ const payName = (o) => (o.pay === "cod" && !forDelivery(o) ? "Cash at the shop" 
 const payChoices = () => ["cod", ...(DB.shop.upi ? ["upi"] : []), ...(user?.khata ? ["khata"] : [])];
 const howLines = (o) => `<dl class="how">${o.address === null ? "" : `<div><dt>${o.address ? "Deliver to" : "Collect"}</dt><dd>${o.address ? esc(o.address) : "From the shop"}</dd></div>`}<div><dt>Payment</dt><dd>${payName(o)}</dd></div></dl>`;
 const fullNote = () => [wanted.size ? "Please get when in stock: " + [...wanted].map((id) => byId.get(id).name).join(", ") : "", note.trim()].filter(Boolean).join(". ").slice(0, 500);
+// Written for the shop to read at a glance: *...* is bold in WhatsApp, and an empty line separates the parts.
 const waLink = (o) => {
-  const lines = [`Hello Ganpati Mart, this is ${o.edited ? "my changed order" : "order"} ${o.no} from ${user.name} (${user.phone}):`,
-    ...o.items.map((i) => `- ${i.name}${i.size ? ` (${i.size})` : ""} x ${i.qty}: ${rupees(i.price * i.qty)}`),
-    ...(o.fee ? [`Delivery charge: ${rupees(o.fee)}`] : []), ...(o.items.length ? [`Total: ${rupees(o.total)}`] : []),
-    ...(o.address === null ? [] : [o.address ? "Deliver to: " + o.address : "I will collect it from the shop."]), "Payment: " + payName(o), ...(o.note ? ["Note: " + o.note] : [])];
-  return `https://wa.me/${DB.shop.whatsapp}?text=${encodeURIComponent(lines.join("\n")).replace(/'/g, "%27")}`;
+  const parts = [
+    [`*${o.edited ? "CHANGED ORDER" : "ORDER"} ${o.no}*`, ...(o.edited ? ["Use this list, not the earlier one."] : [])],
+    [`*${user.name}*`, user.phone],
+    o.items.length && ["*Items*", ...o.items.map((i) => `*${i.qty} x* ${i.name}${i.size ? `, ${i.size}` : ""} = ${rupees(i.price * i.qty)}`)],
+    o.items.length && [...(o.fee ? [`Delivery charge = ${rupees(o.fee)}`] : []), `*TOTAL = ${rupees(o.total)}*`],
+    [`*Payment:* ${payName(o)}`],
+    o.address !== null && (o.address ? ["*Deliver to:*", o.address] : ["*Customer will collect it from the shop*"]),
+    o.note && ["*Note:*", o.note],
+  ];
+  const lines = parts.filter(Boolean).map((x) => x.join("\n"));
+  return `https://wa.me/${DB.shop.whatsapp}?text=${encodeURIComponent(lines.join("\n\n")).replace(/'/g, "%27")}`;
 };
 // In the same tab, because browsers often block a new one after a wait. Inside a frame (the test page) only a new tab can open it.
 const openChat = (link) => { if (window.top === window) location.href = link; else window.open(link, "_blank", "noopener"); };
