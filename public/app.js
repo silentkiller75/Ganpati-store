@@ -70,7 +70,7 @@ async function loadShop() {
   document.querySelectorAll("[data-shop]").forEach((dd) => {
     const key = dd.dataset.shop, value = DB.shop[key];
     dd.parentElement.hidden = !value;
-    dd.innerHTML = key === "phone" ? `<a href="tel:${value.replace(/[^\d+]/g, "")}">${esc(value)}</a>` : esc(value);
+    dd.innerHTML = key === "phone" ? `<a href="tel:${mobile(value).replace(/[^\d+]/g, "")}">${esc(mobile(value))}</a>` : esc(value);
   });
   $("visit").hidden = !(DB.shop.address || DB.shop.hours || DB.shop.phone);
 }
@@ -131,11 +131,10 @@ const onOffer = () => DB.products.filter((p) => p.mrp > p.price && p.stock !== "
 const shelf = (title, all, link = "", list = oneEach(all)) => (list.length ? `<section class="row-of"><div class="head"><h2>${title}</h2>${link}</div><ul class="cards row" tabindex="0" aria-label="${title}">${list.slice(0, 12).map(card).join("")}</ul></section>` : "");
 // The products that the owner put at the top of the home page, in the order they were chosen.
 const atTop = () => DB.products.filter((p) => p.front && p.stock !== "out").sort((a, b) => a.front - b.front);
-// The offer area on the home page: the owner's own words, or else the biggest discount, among the products at the top if there are any.
+// The offer area on the home page: the owner's own words, or else a line that is true for any discount, large or small.
 const hero = () => {
   const { banner, banner_note: small, banner_to: to } = DB.shop, top = oneEach(atTop()), offers = oneEach(onOffer()).filter((p) => !top.length || p.front), c = DB.categories.find((x) => x.id === to);
-  const most = Math.max(0, ...offers.map((p) => Math.round((1 - p.price / p.mrp) * 100)));
-  const words = banner ? esc(banner) : !offers.length ? "From our shop to your door" : offers.length === 1 ? `${rupees(offers[0].mrp - offers[0].price)} off ${esc(offers[0].name)}` : `Up to ${most}% off on ${offers.length} products`;
+  const words = banner ? esc(banner) : offers.length ? "Save on your daily needs" : "From our shop to your door";
   const button = c && banner ? `<a class="go" href="#${c.id}">Shop now</a>` : offers.length && (!banner || to === "offers") ? `<a class="go" href="#offers">${top.length ? "See all offers" : "See the offers"}</a>` : "";
   const list = top.length ? top : oneEach(c && banner ? inCat(c.id) : offers.length > 1 ? offers : known(DB.shop.best).length > 4 ? known(DB.shop.best) : DB.categories.slice(0, 5).flatMap((x) => inCat(x.id).slice(0, 1)));
   const photos = list.filter((p) => p.image).slice(0, 3), drawn = list.filter((p) => !p.image).slice(0, 5);
@@ -341,6 +340,8 @@ const cartPage = () => {
       : `<button type="button" class="go" data-act="login">Log in to order</button><p class="hint">New here? Make a free account with your name and WhatsApp number. Your cart stays as it is.</p>`}
     ${editing ? keep : `<p class="links"><button type="button" data-act="clear">Empty cart</button></p>`}</aside></div>`;
 };
+// Mobile numbers in one form, however they were typed: 91..., 0... or with spaces. Other numbers stay as they are.
+const mobile = (v) => v.replace(/(^|\D)(?:\+?91[\s-]*|0)?([6-9]\d{4})[\s-]?(\d{5})(?!\d)/g, "$1+91-$2$3");
 const STATUS = { new: "Placed", done: "Paid", cancelled: "Cancelled" };
 const clock = (t) => new Date(t).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
 const lackList = (o) => o.lacks.map((l) => `${l.qty} x ${esc(l.name)}${l.size ? ` ${esc(l.size)}` : ""}`).join(", "); // what the shop didn't have
@@ -435,7 +436,7 @@ let myHisab = null;
 const accountPage = async () => {
   if (!user) return loginPage() + installPanel();
   myHisab = await api("GET", "/khata").catch((e) => { if (e.status === 401) throw e; return null; });
-  return `<div class="panel"><h1>${esc(user.name)}</h1><p class="sub">+91 ${user.phone}</p>
+  return `<div class="panel"><h1>${esc(user.name)}</h1><p class="sub">${mobile(user.phone)}</p>
   <p class="links"><a href="#orders">Your orders</a><button type="button" data-act="logout">Log out</button></p></div>
   ${khataPanel(myHisab)}
   ${installPanel()}
