@@ -22,7 +22,7 @@
     const box = $("a-refill"), list = running();
     if (!box) return;
     box.hidden = !list.length;
-    box.innerHTML = `<p><b>Low stock:</b> ${list.slice(0, 4).map((p) => `${esc(p.name)} (${p.stock || "finished"})`).join(", ")}${list.length > 4 ? ` and ${list.length - 4} more` : ""}</p><button type="button" class="btn" data-a="refill">Show ${list.length === 1 ? "it" : "them"}</button>`;
+    box.innerHTML = `<p><b>Low stock:</b> ${list.slice(0, 4).map((p) => `${esc(p.name)}${p.fam ? " " + esc(p.size) : ""} (${p.stock || "finished"})`).join(", ")}${list.length > 4 ? ` and ${list.length - 4} more` : ""}</p><button type="button" class="btn" data-a="refill">Show ${list.length === 1 ? "it" : "them"}</button>`;
   };
 
   // ---- new order sound. Browsers only allow sound after a tap, so it starts from a button. ----
@@ -406,7 +406,7 @@
     <label><span>Discount %</span><input type="number" data-f="off" min="0" max="90" step="any" inputmode="decimal" value="${percent(p)}" aria-label="Discount on ${esc(p.name)}"></label>
     <label><span>Price ₹</span><input type="number" data-f="price" min="1" step="any" inputmode="decimal" value="${p.price}" aria-label="Price of ${esc(p.name)}"></label>
     <label><span>Stock</span><input type="number" data-f="stock" min="0" step="1" inputmode="numeric" value="${p.stock ?? ""}" placeholder="any" aria-label="Stock of ${esc(p.name)}"></label>
-    <button type="button" class="btn" data-a="edit" aria-label="Edit ${esc(p.name)}">Edit</button></li>`;
+    <div class="a-do"><button type="button" class="btn" data-a="edit" aria-label="Edit ${esc(p.name)}">Edit</button>${kin(p)[0] === p ? `<button type="button" class="btn" data-a="similar" aria-label="Add one similar to ${esc(p.name)}">Add similar</button>` : ""}</div></li>`;
   const rows = () => {
     if (!$("a-rows")) return;
     const list = shown();
@@ -602,7 +602,7 @@
     $("e-pic").classList.toggle("busy", waiting);
     $("e-use").hidden = !p || p.failed;
     $("e-use").querySelectorAll("button").forEach((b) => { b.setAttribute("aria-pressed", p?.use === b.dataset.v); });
-    $("e-save").disabled = waiting || !!editing.saving || (!!editing.of && !p); // no saving while the photo isn't ready
+    $("edit").querySelectorAll("#e-save, #e-again").forEach((b) => { b.disabled = waiting || !!editing.saving || (!!editing.of && !p); }); // no saving while the photo isn't ready
     const none = view.querySelector('[data-a="nophoto"]');
     if (none) none.hidden = !editing.image && !p;
   };
@@ -610,7 +610,7 @@
   const sendPhoto = async ({ photo: p, image }) => { if (!p) return image; const c = p[p.use]; return (c.sent ||= await upload(c)); };
   // While saving, the photo can't be changed and Save can't be pressed again.
   const saving = (e, on) => { e.saving = on; view.querySelector(".e-photo").inert = $("e-use").inert = on; drawPhoto(); };
-  const openDialog = () => { const d = $("edit"); d.onclose = () => { editing = null; }; drawPhoto(); d.showModal(); };
+  const openDialog = () => { const d = $("edit"); d.onclose = () => { editing = null; }; drawPhoto(); if (!d.open) d.showModal(); };
   const openCatPhoto = (c, file) => {
     editing = { of: c, image: c.image };
     $("edit").innerHTML = `<form id="cat-photo" novalidate><h2>Photo for ${esc(c.name)}</h2>${photoBox("Choose another")}
@@ -619,18 +619,29 @@
     takePhoto(file);
   };
 
-  const openEdit = (p) => {
-    editing = p ? { ...p } : { id: "", cat: inCategory || data.categories[0]?.id, name: "", hi: "", size: "", mrp: "", price: "", stock: null, image: "", art: null };
-    const e = editing, d = $("edit");
-    d.innerHTML = `<form id="edit-form" novalidate><h2>${p ? "Edit product" : "Add product"}</h2>
-      ${photoBox(e.image ? "Change photo" : "Add photo", `<button type="button" class="btn" data-a="nophoto">Remove photo</button>`)}
-      <label for="e-name">Name</label><input id="e-name" maxlength="100" value="${esc(e.name)}">
-      <div class="e-two"><div><label for="e-hi">Hindi name</label><input id="e-hi" maxlength="100" value="${esc(e.hi)}"></div><div><label for="e-size">Size</label><input id="e-size" maxlength="40" placeholder="500 g" value="${esc(e.size)}"></div></div>
+  // One size in the form. Its picture, name and category are the product's.
+  const sizeRow = (s = { size: "", mrp: "", price: "", stock: null }) => {
+    const box = (k, label, value, more = `type="number" min="1" step="any" inputmode="decimal"`) => `<label>${label}<input data-s="${k}" ${more} value="${value}"></label>`;
+    return `<fieldset class="e-size" data-id="${s.id || ""}" data-stock="${s.stock ?? ""}">${box("size", "Size", esc(s.size), `maxlength="40" placeholder="200 g"`)}${box("stock", "Stock", s.stock ?? "", `type="number" min="0" step="1" inputmode="numeric" placeholder="any"`)}
+      ${box("mrp", "MRP ₹", s.mrp)}${box("off", "Discount %", s.mrp ? percent(s) : 0, `type="number" min="0" max="90" step="any" inputmode="decimal"`)}${box("price", "Price ₹", s.price)}<button type="button" class="btn" data-a="size-off">Remove this size</button></fieldset>`;
+  };
+  const kin = (p) => (p.fam ? data.products.filter((x) => x.fam === p.fam) : [p]);
+  // p: the product to change. like: one to copy for a new flavour, where only the name and photo are asked. done: what was just saved.
+  const openEdit = (p, like, done = "") => {
+    const from = p || like;
+    editing = p ? { ...p, gone: [] } : { id: "", gone: [], hi: "", image: "", cat: from?.cat || inCategory || data.categories[0]?.id, name: from?.name || "", art: from?.art || null, like };
+    const e = editing, d = $("edit"), list = !from ? [undefined] : p ? kin(p) : kin(like).map(({ size, mrp, price }) => ({ size, mrp, price, stock: null }));
+    const rest = `<label for="e-hi">Hindi name</label><input id="e-hi" maxlength="100" value="${esc(e.hi)}">
       <label for="e-cat">Category</label><select id="e-cat">${data.categories.map((c) => `<option value="${c.id}" ${c.id === e.cat ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
-      <div class="e-four"><div><label for="e-mrp">MRP ₹</label><input id="e-mrp" type="number" min="1" step="any" inputmode="decimal" value="${e.mrp}"></div><div><label for="e-off">Discount %</label><input id="e-off" type="number" min="0" max="90" step="any" inputmode="decimal" value="${p ? percent(p) : 0}"></div>
-      <div><label for="e-price">Price ₹</label><input id="e-price" type="number" min="1" step="any" inputmode="decimal" value="${e.price}"></div><div><label for="e-stock">Stock</label><input id="e-stock" type="number" min="0" step="1" inputmode="numeric" placeholder="any" value="${e.stock ?? ""}"></div></div>
-      <p class="error" id="e-error" role="alert"></p><div class="e-end">${p ? `<button type="button" class="btn danger" data-a="delete">Delete</button>` : ""}<button type="button" class="btn" data-a="close">Cancel</button><button class="btn main" id="e-save">Save</button></div></form>`;
+      <h3 class="e-part">Sizes and prices</h3><div id="e-sizes">${list.map(sizeRow).join("")}</div><button type="button" class="btn" data-a="size-on">+ Add another size</button>`;
+    d.innerHTML = `<form id="edit-form" novalidate><h2>${p ? "Edit product" : like ? "Add similar" : "Add product"}</h2>${done ? `<p class="notice" role="status">${esc(done)} saved. Add the next one, or tap Close.</p>` : ""}
+      ${photoBox(e.image ? "Change photo" : "Add photo", `<button type="button" class="btn" data-a="nophoto">Remove photo</button>`)}
+      <label for="e-name">${like ? "New name" : "Name"}</label><input id="e-name" maxlength="100" value="${esc(e.name)}">
+      ${like ? `<details class="e-same"><summary>Same as ${esc(like.name)}: ${esc(list.map((s) => `${s.size ? s.size + " " : ""}${rupees(s.price)}`).join(", "))}</summary>${rest}</details>` : rest}
+      <p class="error" id="e-error" role="alert"></p><div class="e-end">${p ? `<button type="button" class="btn danger" data-a="delete">${list.length > 1 ? "Delete all sizes" : "Delete"}</button>` : ""}<button type="button" class="btn" data-a="close">${done ? "Close" : "Cancel"}</button>${like ? `<button class="btn" id="e-again" value="again">Save and add another</button>` : ""}<button class="btn main" id="e-save">Save</button></div></form>`;
     openDialog();
+    d.scrollTop = 0;
+    if (like) $("e-name").select();
   };
 
   // ---- events ----
@@ -686,13 +697,16 @@
     older: async () => { const r = await run(() => api("GET", `${listing()}&before=${orders.at(-1).no}`)); if (r) { orders.push(...timed(r.orders)); drawOrders(); if (r.orders.length < 50) view.querySelector('[data-a="older"]')?.remove(); } },
     new: () => openEdit(null),
     edit: (b) => openEdit(data.products.find((p) => p.id === b.closest("[data-id]").dataset.id)),
+    similar: (b) => openEdit(null, data.products.find((p) => p.id === b.closest("[data-id]").dataset.id)),
+    "size-on": () => { $("e-sizes").insertAdjacentHTML("beforeend", sizeRow()); $("e-sizes").lastElementChild.querySelector("input").focus(); },
+    "size-off": (b) => { const row = b.closest(".e-size"); if (row.dataset.id) editing.gone.push(row.dataset.id); row.remove(); $("e-sizes").querySelector("input").focus(); },
     close: () => $("edit").close(),
     nophoto: () => { editing.image = ""; editing.photo = null; drawPhoto(); },
     use: (b) => { editing.photo.use = b.dataset.v; drawPhoto(); },
     delete: async (b) => {
       if (!sure(b, "Tap again to delete")) return;
-      const { id } = editing;
-      if (await run(async () => { await api("DELETE", "/admin/products/" + id); await reload(); }, "Product deleted")) { picked.delete(id); $("edit").close(); screens.products(); }
+      const { id } = editing, all = kin(editing);
+      if (await run(async () => { await api("DELETE", `/admin/products/${id}?all=1`); await reload(); }, "Product deleted")) { all.forEach((p) => picked.delete(p.id)); $("edit").close(); screens.products(); }
     },
     bulk: async (b) => {
       const action = b.dataset.v, value = $("a-off").value;
@@ -718,8 +732,11 @@
     if (t.id === "k-find") drawOwing();
     if (t.id === "o-find" && !t.value && seek) findOrder("");
     if (t.id === "a-find") { find = t.value; clearTimeout(typing); typing = setTimeout(rows, 150); }
-    if (t.id === "e-mrp" || t.id === "e-off") { const m = Number($("e-mrp").value); if (m > 0) $("e-price").value = discounted(m, Number($("e-off").value)); }
-    if (t.id === "e-price") { const m = Number($("e-mrp").value), n = Number(t.value); if (m > 0 && n > 0 && n <= m) $("e-off").value = percent({ mrp: m, price: n }); }
+    if (t.dataset.s) {
+      const box = (k) => t.closest(".e-size").querySelector(`[data-s=${k}]`), m = Number(box("mrp").value), n = Number(t.value);
+      if (["mrp", "off"].includes(t.dataset.s) && m > 0) box("price").value = discounted(m, Number(box("off").value));
+      if (t.dataset.s === "price" && m > 0 && n > 0 && n <= m) box("off").value = percent({ mrp: m, price: n });
+    }
   });
   on("change", async (e) => {
     const t = e.target;
@@ -771,16 +788,24 @@
     } else if (id === "shop-form") {
       if (await run(async () => { await api("PUT", "/admin/shop", Object.fromEntries(new FormData(e.target))); await reload(); }, "Shop details saved")) screens.shop();
     } else if (id === "edit-form") {
-      const mine = editing, { photo, saving: _, ...old } = mine, p = { ...old, checked: true, name: $("e-name").value, hi: $("e-hi").value, size: $("e-size").value, cat: $("e-cat").value, mrp: $("e-mrp").value, price: $("e-price").value, stock: $("e-stock").validity.badInput ? -1 : $("e-stock").value };
-      if (p.id && String(p.stock) === String(mine.stock ?? "")) delete p.stock;
+      const mine = editing, again = e.submitter?.value === "again", p = { id: mine.id, like: mine.like?.id, gone: mine.gone, name: $("e-name").value.trim(), hi: $("e-hi").value, cat: $("e-cat").value };
+      p.sizes = [...$("e-sizes").children].map((row) => {
+        const box = (k) => row.querySelector(`[data-s=${k}]`), s = { id: row.dataset.id, size: box("size").value.trim(), mrp: box("mrp").value, price: box("price").value, stock: box("stock").validity.badInput ? -1 : box("stock").value };
+        if (s.id && s.stock === row.dataset.stock) delete s.stock; // not touched, so an order made meanwhile still counts
+        return s;
+      });
+      if (mine.like && p.name.toLowerCase() === mine.like.name.toLowerCase()) { $("e-error").textContent = "Change the name first, for example to the new flavour."; return $("e-name").focus(); }
       saving(mine, true);
       try {
         p.image = await sendPhoto(mine);
         if (mine !== editing) return; // closed meanwhile
-        await queue.get(p.id);
-        await (p.id ? api("PUT", "/admin/products/" + p.id, p) : api("POST", "/admin/products", p));
+        await Promise.all(p.sizes.map((s) => queue.get(s.id)));
+        await api("POST", "/admin/products", p);
         await reload();
-        $("edit").close(); screens.products(); message(`${p.name} saved`);
+        if (mine !== editing) return screens.products();
+        screens.products();
+        if (again) return openEdit(null, data.products.find((x) => x.id === mine.like.id) || mine.like, p.name);
+        $("edit").close(); message(`${p.name} saved`);
       } catch (x) { if (mine === editing) { $("e-error").textContent = x.message; saving(mine, false); } }
     } else if (id === "cat-photo") {
       const mine = editing;

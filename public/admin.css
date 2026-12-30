@@ -20,7 +20,7 @@
 .a-bulk label{display:flex;gap:.6rem;align-items:center;min-height:2.75rem;font-weight:700}
 .a-off{display:flex;gap:.3rem}
 .is-admin #a-off{width:4.5rem}
-.a-head,.a-row{display:grid;grid-template-columns:1.3rem 3rem minmax(0,1fr) 5.75rem 5.75rem 5.75rem 5.75rem auto;gap:.75rem;align-items:center;padding:.55rem .9rem}
+.a-head,.a-row{display:grid;grid-template-columns:1.3rem 3rem minmax(0,1fr) 5.75rem 5.75rem 5.75rem 5.75rem 7.75rem;gap:.75rem;align-items:center;padding:.55rem .9rem}
 .a-head{color:var(--soft);font-size:.95rem;padding-bottom:.25rem;padding-right:5.1rem;grid-template-columns:1.3rem 3rem minmax(0,1fr) repeat(4,5.75rem)}
 .a-head span:last-child{display:none}
 .a-rows{background:var(--card);border:1px solid var(--line);border-radius:1rem;margin-bottom:.75rem}
@@ -54,7 +54,15 @@
 .is-admin .e-use[hidden]{display:none}
 .e-use button{white-space:normal;line-height:1.2;padding:.4rem .5rem}
 .e-two{display:grid;grid-template-columns:2fr 1fr;gap:.75rem}
-.e-four{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:.75rem}
+.e-size{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:0 .6rem;border:1px solid var(--line);border-radius:.9rem;padding:.2rem .8rem .9rem;margin:.6rem 0;min-width:0}
+.e-size label{grid-column:span 2}
+.e-size label:nth-of-type(-n+2){grid-column:span 3}
+.e-size .btn{grid-column:1/-1;justify-self:start;margin-top:.7rem}
+.e-size:only-child .btn{display:none}
+.e-part{margin-top:1.2rem;font-size:1.1rem}
+.e-same{margin-top:1rem}
+.e-same summary{min-height:2.75rem;font-weight:700;cursor:pointer}
+.a-do{display:grid;gap:.4rem}
 .e-end{display:flex;justify-content:flex-end;gap:.6rem;margin-top:1rem}
 .e-end .danger{margin-right:auto}
 @media (max-width:60rem){
@@ -62,8 +70,8 @@
   .a-tools>input,.a-tools>.btn{grid-column:1/-1}
   .a-head{display:none}
   .a-row{grid-template-columns:1.3rem 3rem repeat(2,minmax(0,1fr)) auto;gap:.6rem}
-  .a-row .what{grid-column:3/5}
-  .a-row>.btn{grid-column:5;grid-row:1}
+  .a-row>.a-do{grid-column:3/-1;display:flex}
+  .a-row .what{grid-column:3/-1}
   .a-row label{grid-column:span 1}
   .a-row label:nth-of-type(odd){grid-column:3}
   .a-row label:nth-of-type(even){grid-column:4/-1}
@@ -72,7 +80,7 @@
   .a-cat .thumb{width:4rem}
   .is-admin .a-cat>input{flex:1;width:auto}
 }
-@media (max-width:30rem){.e-four{grid-template-columns:1fr 1fr}.e-end{flex-wrap:wrap}}
+@media (max-width:30rem){.e-end{flex-wrap:wrap}}
 .a-bar{display:flex;flex-wrap:wrap;gap:.5rem .75rem;align-items:center;margin-bottom:.75rem}
 .a-bar .dot{width:.7rem;height:.7rem;border-radius:50%;background:var(--green)}
 .a-bar.shut .dot{background:var(--red)}

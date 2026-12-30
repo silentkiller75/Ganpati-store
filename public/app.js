@@ -17,6 +17,18 @@ async function api(method, path, body) {
 const rupees = (n) => "₹" + n.toLocaleString("en-IN", { maximumFractionDigits: 2 });
 const things = (n) => `${n} ${n === 1 ? "item" : "items"}`;
 const when = (t) => new Date(t * 1000).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
+// The sizes of one product are products of their own, tied by fam. Lists show one card for all of them, with a button for each size.
+let families = new Map();
+const picks = new Map(); // the size this customer chose
+const kin = (p) => families.get(p.fam) || [p];
+const oneEach = (list) => {
+  const one = new Map();
+  for (const p of list) {
+    const k = p.fam || p.id, had = one.get(k), mine = picks.get(p.fam);
+    if (!had || p.id === mine || (had.id !== mine && had.stock === "out" && p.stock !== "out")) one.set(k, p);
+  }
+  return [...one.values()];
+};
 const inCat = (id) => DB.products.filter((p) => p.cat === id);
 
 // cart: product id -> quantity. wanted: out-of-stock products the customer asked for.
@@ -47,6 +59,8 @@ function tidyCart() {
 async function loadShop() {
   DB = await api("GET", "/shop");
   byId = new Map(DB.products.map((p) => [p.id, p]));
+  families = new Map();
+  for (const p of DB.products) if (p.fam) families.set(p.fam, [...(families.get(p.fam) || []), p]);
   // What this order already holds is still theirs to keep.
   for (const [id, q] of editing?.held || []) {
     const p = byId.get(id);
@@ -84,15 +98,16 @@ const STOCK = { in: ["ok", "Available"], low: ["low", "Only a few left"], out: [
 const price = (p) => `${rupees(p.price)}${p.mrp > p.price ? ` <s><span class="sr">MRP </span>${rupees(p.mrp)}</s>` : ""}`;
 const tint = (p) => esc(DB.categories.find((c) => c.id === p.cat)?.tint || "#eef1f4");
 // The name is the button, and it covers the whole card, so a tap anywhere but on Add opens the product.
-const card = (p) => `<li class="card${p.stock === "out" ? " out" : ""}" data-card="p-${p.id}" style="--tint:${tint(p)}"><div class="shelf"><div class="pic">${productArt(p)}</div>${p.mrp > p.price ? `<span class="off">${rupees(p.mrp - p.price)} off</span>` : ""}<div class="ctl" data-ctl="${p.id}">${control(p)}</div></div>
-    <p class="price">${price(p)}</p><h3><button type="button" data-act="open" data-p="${p.id}">${esc(p.name)}</button></h3><p class="hi" lang="hi">${esc(p.hi)}</p><p class="size">${esc(p.size)}</p>${p.stock === "in" ? "" : `<p class="low">${STOCK[p.stock][1]}</p>`}</li>`;
+const sizes = (p) => (kin(p).length < 2 ? `<p class="size">${esc(p.size)}</p>` : `<div class="sizes" role="group" aria-label="Size of ${esc(p.name)}">${kin(p).map((x) => `<button type="button" class="chip${x.stock === "out" ? " none" : ""}" data-act="size" data-p="${x.id}" aria-pressed="${x === p}">${esc(x.size)}</button>`).join("")}</div>`);
+const card = (p) => `<li class="card${p.stock === "out" ? " out" : ""}" data-fam="${p.fam}" data-card="p-${p.id}" style="--tint:${tint(p)}"><div class="shelf"><div class="pic">${productArt(p)}</div>${p.mrp > p.price ? `<span class="off">${rupees(p.mrp - p.price)} off</span>` : ""}<div class="ctl" data-ctl="${p.id}">${control(p)}</div></div>
+    <p class="price">${price(p)}</p><h3><button type="button" data-act="open" data-p="${p.id}">${esc(p.name)}</button></h3><p class="hi" lang="hi">${esc(p.hi)}</p>${sizes(p)}${p.stock === "in" ? "" : `<p class="low">${STOCK[p.stock][1]}</p>`}</li>`;
 const grid = (list) => `<ul class="cards">${list.map(card).join("")}</ul>`;
 // Sorting and filters above a list of products. They start fresh on every page.
 let sift = { sort: "", offer: false, stock: false }, listed = [];
 const SORTS = { "": "Usual order", low: "Price: low to high", high: "Price: high to low", off: "Biggest saving" };
 const sifted = () => {
   const by = { low: (a, b) => a.price - b.price, high: (a, b) => b.price - a.price, off: (a, b) => b.mrp - b.price - (a.mrp - a.price) }[sift.sort];
-  const list = listed.filter((p) => (!sift.offer || p.mrp > p.price) && (!sift.stock || p.stock !== "out"));
+  const list = oneEach(listed.filter((p) => (!sift.offer || p.mrp > p.price) && (!sift.stock || p.stock !== "out")));
   return by ? list.sort(by) : list;
 };
 const found = () => { const list = sifted(); return list.length ? grid(list) : `<p class="sub">Nothing matches these choices.</p>`; };
@@ -102,7 +117,7 @@ const products = (list) => {
   listed = list;
   // A filter that would keep everything, or nothing, isn't offered.
   const some = (fn) => list.some(fn) && !list.every(fn), chips = (some((p) => p.mrp > p.price) ? chip("offer", "On offer") : "") + (some((p) => p.stock !== "out") ? chip("stock", "In stock") : "");
-  return `<div class="sift"><p class="sub" id="tally" role="status">${tally()}</p>${list.length < 4 ? "" : `<label><span class="sr">Sort by</span><select id="sort">${Object.entries(SORTS).map(([k, v]) => `<option value="${k}" ${k === sift.sort ? "selected" : ""}>${v}</option>`).join("")}</select></label>${chips}`}</div><div id="found">${found()}</div>`;
+  return `<div class="sift"><p class="sub" id="tally" role="status">${tally()}</p>${oneEach(list).length < 4 ? "" : `<label><span class="sr">Sort by</span><select id="sort">${Object.entries(SORTS).map(([k, v]) => `<option value="${k}" ${k === sift.sort ? "selected" : ""}>${v}</option>`).join("")}</select></label>${chips}`}</div><div id="found">${found()}</div>`;
 };
 // The cards slide to their new places where the browser can do that. Long lists on slow phones just change.
 function resift() {
@@ -113,21 +128,21 @@ function resift() {
 }
 const known = (ids) => (ids || []).map((id) => byId.get(id)).filter((p) => p && p.stock !== "out");
 const onOffer = () => DB.products.filter((p) => p.mrp > p.price && p.stock !== "out").sort((a, b) => b.mrp - b.price - (a.mrp - a.price));
-const shelf = (title, list, link = "") => (list.length ? `<section class="row-of"><div class="head"><h2>${title}</h2>${link}</div><ul class="cards row" tabindex="0" aria-label="${title}">${list.slice(0, 12).map(card).join("")}</ul></section>` : "");
+const shelf = (title, all, link = "", list = oneEach(all)) => (list.length ? `<section class="row-of"><div class="head"><h2>${title}</h2>${link}</div><ul class="cards row" tabindex="0" aria-label="${title}">${list.slice(0, 12).map(card).join("")}</ul></section>` : "");
 // The offer area on the home page: the owner's own words, or else the biggest discount in the store.
 const hero = () => {
-  const { banner, banner_note: small, banner_to: to } = DB.shop, offers = onOffer(), c = DB.categories.find((x) => x.id === to);
+  const { banner, banner_note: small, banner_to: to } = DB.shop, offers = oneEach(onOffer()), c = DB.categories.find((x) => x.id === to);
   const most = Math.max(0, ...offers.map((p) => Math.round((1 - p.price / p.mrp) * 100)));
   const words = banner ? esc(banner) : !offers.length ? "From our shop to your door" : offers.length === 1 ? `${rupees(offers[0].mrp - offers[0].price)} off ${esc(offers[0].name)}` : `Up to ${most}% off on ${offers.length} products`;
   const button = c && banner ? `<a class="go" href="#${c.id}">Shop now</a>` : offers.length && (!banner || to === "offers") ? `<a class="go" href="#offers">See the offers</a>` : "";
-  const list = c && banner ? inCat(c.id) : offers.length > 1 ? offers : known(DB.shop.best).length > 4 ? known(DB.shop.best) : DB.categories.slice(0, 5).flatMap((x) => inCat(x.id).slice(0, 1));
+  const list = oneEach(c && banner ? inCat(c.id) : offers.length > 1 ? offers : known(DB.shop.best).length > 4 ? known(DB.shop.best) : DB.categories.slice(0, 5).flatMap((x) => inCat(x.id).slice(0, 1)));
   const photos = list.filter((p) => p.image).slice(0, 3), drawn = list.filter((p) => !p.image).slice(0, 5);
   return `<section class="hero"><div><h1>${words}</h1><p>${banner && small ? esc(small) : `${banner || offers.length ? "" : "Groceries, snacks and everyday needs. "}We deliver, or you collect.`}</p>${button}</div>
     <div class="hero-pic">${photos.length > 2 || !drawn.length ? `<div class="fan">${photos.map(productArt).join("")}</div>` : categoryArt({}, drawn)}</div></section>${toran()}`;
 };
 const home = () => `${hero()}${notices("store")}${shelf("Buy again", known(user?.again))}${shelf("Best sellers", known(DB.shop.best).length > 3 ? known(DB.shop.best) : [])}
   <h2>Shop by category</h2><ul class="cats">${DB.categories.filter((c) => inCat(c.id).length).map((c) =>
-  `<li><a href="#${c.id}"><span class="tile" style="--tint:${esc(c.tint)}">${categoryArt(c, inCat(c.id))}</span>${esc(c.name)}</a></li>`).join("")}</ul>
+  `<li><a href="#${c.id}"><span class="tile" style="--tint:${esc(c.tint)}">${categoryArt(c, oneEach(inCat(c.id)))}</span>${esc(c.name)}</a></li>`).join("")}</ul>
   ${shelf("On offer", onOffer(), `<a href="#offers">See all</a>`)}${installPanel()}`;
 // Every category page has the others one tap away.
 const rail = (id) => `<nav class="rail" aria-label="Categories"><a href="#store">All</a>${onOffer().length ? `<a href="#offers" ${id === "offers" ? `aria-current="page"` : ""}>Offers</a>` : ""}${DB.categories.filter((c) => inCat(c.id).length).map((c) => `<a href="#${c.id}" ${c.id === id ? `aria-current="page"` : ""}>${esc(c.name)}</a>`).join("")}</nav>`;
@@ -167,9 +182,9 @@ function suggest() {
   if (!q) {
     tips.innerHTML = finds().length ? `<h2>You searched for</h2><p class="chips">${finds().map((x) => `<button type="button" class="chip" data-find="${esc(x)}">${esc(x)}</button>`).join("")}</p>` : "";
   } else {
-    const { close, list } = match(q), low = q.toLowerCase(), cats = DB.categories.filter((c) => inCat(c.id).length && c.name.toLowerCase().split(/[^\p{L}\p{M}]+/u).some((w) => w.startsWith(low))).slice(0, 2);
+    const { close, list: all } = match(q), list = oneEach(all), low = q.toLowerCase(), cats = DB.categories.filter((c) => inCat(c.id).length && c.name.toLowerCase().split(/[^\p{L}\p{M}]+/u).some((w) => w.startsWith(low))).slice(0, 2);
     tips.innerHTML = (cats.length ? `<p class="chips">${cats.map((c) => `<a class="chip" href="#${c.id}">${esc(c.name)}</a>`).join("")}</p>` : "") + (close && list.length ? `<h2>Did you mean</h2>` : "")
-      + `<ul class="lines">${list.slice(0, 6).map((p) => `<li data-card="s-${p.id}"><div class="thumb">${productArt(p)}</div><div class="what"><h3><button type="button" data-act="open" data-p="${p.id}">${esc(p.name)}</button></h3><p>${[p.size, rupees(p.price)].filter(Boolean).map(esc).join(", ")}</p></div><div class="ctl" data-ctl="${p.id}">${control(p)}</div></li>`).join("")}</ul>`
+      + `<ul class="lines">${list.slice(0, 6).map((p) => `<li data-card="s-${p.id}"><div class="thumb">${productArt(p)}</div><div class="what"><h3><button type="button" data-act="open" data-p="${p.id}">${esc(p.name)}</button></h3><p>${[p.size, rupees(p.price), kin(p).length > 1 && `${kin(p).length} sizes`].filter(Boolean).map(esc).join(", ")}</p></div><div class="ctl" data-ctl="${p.id}">${control(p)}</div></li>`).join("")}</ul>`
       + (list.length > 6 ? `<button type="button" class="more" data-find="${esc(q)}">See all ${list.length} results</button>` : list.length ? "" : `<p class="none">Nothing for “${esc(q)}”. Try another word.</p>`);
     $("live").textContent = list.length ? things(list.length) + " found" : "Nothing found";
   }
@@ -203,12 +218,12 @@ const rate = (p) => {
 };
 const alike = (p) => {
   const words = new Set(p.name.toLowerCase().split(/[^\p{L}\p{N}]+/u)), score = (x) => x.name.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => words.has(w)).length + (x.art?.[0] === p.art?.[0] ? 1 : 0);
-  return inCat(p.cat).filter((x) => x !== p && x.stock !== "out").sort((a, b) => score(b) - score(a) || Math.abs(a.price - p.price) - Math.abs(b.price - p.price)).slice(0, 8);
+  return inCat(p.cat).filter((x) => !kin(p).includes(x) && x.stock !== "out").sort((a, b) => score(b) - score(a) || Math.abs(a.price - p.price) - Math.abs(b.price - p.price)).slice(0, 8);
 };
 const productSheet = (p) => {
-  const c = DB.categories.find((x) => x.id === p.cat), facts = [["Pack", esc(p.size)], ["Works out to", rate(p)], ["In the shop", `<span class="${STOCK[p.stock][0]}">${STOCK[p.stock][1]}</span>`]];
+  const c = DB.categories.find((x) => x.id === p.cat), facts = [["Pack", kin(p).length < 2 && esc(p.size)], ["Works out to", rate(p)], ["In the shop", `<span class="${STOCK[p.stock][0]}">${STOCK[p.stock][1]}</span>`]];
   return `<div class="s-main two" data-card="b-${p.id}" style="--tint:${tint(p)}"><div class="shelf"><div class="pic">${productArt(p, true)}</div></div><div><h2>${esc(p.name)}</h2><p class="hi" lang="hi">${esc(p.hi)}</p>
-    <p class="price">${price(p)}${p.mrp > p.price ? ` <span class="off">${rupees(p.mrp - p.price)} off</span>` : ""}</p>
+    <p class="price">${price(p)}${p.mrp > p.price ? ` <span class="off">${rupees(p.mrp - p.price)} off</span>` : ""}</p>${kin(p).length > 1 ? sizes(p) : ""}
     <dl class="how">${facts.filter((f) => f[1]).map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl></div>
     ${shelf("More like this", alike(p), c ? `<a href="#${c.id}">All ${esc(c.name)}</a>` : "")}</div>
     <div class="s-foot"><div class="ctl" data-ctl="${p.id}">${control(p)}</div><a class="go plain" href="#cart" id="s-cart"></a></div>`;
@@ -222,6 +237,14 @@ function drawSheet() {
   sheet.innerHTML = `<div class="grab"></div><button type="button" class="close" data-close aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>${showing.cart ? cartSheet() : productSheet(p)}<p class="sr" role="status"></p>`;
   if (showing.cart) sheet.querySelector(".s-main").scrollTop = at;
   badge();
+}
+// Another size of the same product was chosen: every card of it changes, and so does the open sheet. The picture is the same, so it stays.
+function pickSize(p) {
+  picks.set(p.fam, p.id);
+  const keep = (was, el) => { const pic = was.querySelector(".pic"); if (pic) el.querySelector(".pic").replaceWith(pic); };
+  for (const c of $("view").querySelectorAll(".card")) if (c.dataset.fam === p.fam) { const t = document.createElement("template"); t.innerHTML = card(p); keep(c, t.content); c.replaceWith(t.content); }
+  if (showing && !showing.cart && byId.get(showing.id)?.fam === p.fam) { const was = sheet.querySelector(".s-main"); showing.id = p.id; drawSheet(); keep(was, sheet); }
+  (sheet.open ? sheet.querySelector("[role=status]") : $("live")).textContent = `${p.size}, ${rupees(p.price)}`;
 }
 function openSheet(next) {
   if (!showing) try { history.pushState({ sheet: 1 }, ""); } catch {}
@@ -268,7 +291,7 @@ const fee = () => (deliver && cart.size ? DB.shop.fee : 0); // added to the cart
 const PAY = { cod: "Cash on delivery", upi: "UPI in advance", khata: "Udhaar" };
 const payName = (o) => (o.pay === "cod" && !forDelivery(o) ? "Cash at the shop" : PAY[o.pay]) + (o.pay === "upi" ? (o.paid || o.status === "done" ? ", paid" : ", not confirmed yet") : "");
 const howLines = (o) => `<dl class="how">${o.address === null ? "" : `<div><dt>${o.address ? "Deliver to" : "Collect"}</dt><dd>${o.address ? esc(o.address) : "From the shop"}</dd></div>`}<div><dt>Payment</dt><dd>${payName(o)}</dd></div></dl>`;
-const fullNote = () => [wanted.size ? "Please get when in stock: " + [...wanted].map((id) => byId.get(id).name).join(", ") : "", note.trim()].filter(Boolean).join(". ").slice(0, 500);
+const fullNote = () => [wanted.size ? "Please get when in stock: " + [...wanted].map((id) => byId.get(id)).map((p) => (p.fam ? `${p.name} ${p.size}` : p.name)).join(", ") : "", note.trim()].filter(Boolean).join(". ").slice(0, 500);
 // Written for the shop to read at a glance: *...* is bold in WhatsApp, and an empty line separates the parts.
 const waLink = (o) => {
   const parts = [
@@ -560,6 +583,11 @@ const press = async (e) => {
   if (act === "open") return openSheet({ id });
   if (actions[act]) { try { await actions[act](b); } catch (err) { b.textContent = err.message; } return; }
   const p = byId.get(id);
+  if (act === "size") {
+    const same = () => [...area.querySelectorAll('[data-act="size"]')].filter((x) => x.dataset.p === id), i = same().indexOf(b);
+    pickSize(p);
+    return same()[i]?.focus({ preventScroll: true });
+  }
   if (act === "want") wanted.has(id) ? wanted.delete(id) : wanted.add(id);
   else {
     const q = Math.min(p.max, (cart.get(id) || 0) + (act === "add" ? 1 : -1));
