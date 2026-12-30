@@ -192,6 +192,14 @@ try {
     await c.go("POST", "/api/signup", { name: "Chitra", phone: "9000000001", pin: "273916" });
     const other = await c.go("POST", "/api/orders", body);
     assert.notEqual(other.order.no, rs[0].order.no);
+    // Until the owner has checked the number, neither a new nor a changed order can go over ₹5,000.
+    const big = { items: P.slice(20, 50).map((p) => ({ id: p.id, qty: 20 })) }, at = "/api/orders/" + other.order.no;
+    assert.match((await c.go("PUT", at, big)).error, /up to ₹5,000/);
+    assert.match((await c.go("POST", "/api/orders", big)).error, /up to ₹5,000/);
+    await admin.go("PUT", "/api/admin/orders/" + other.order.no, { verified: true });
+    const r = await c.go("PUT", at, big);
+    assert.equal(r.status, 200);
+    assert.ok(r.order.total > 5000);
   });
   await test("unpaid list and amount to collect", async () => {
     const all = (await admin.go("GET", "/api/admin/orders")).orders, r = await admin.go("GET", "/api/admin/orders?show=open"), want = all.filter((o) => o.status === "new");

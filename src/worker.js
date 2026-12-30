@@ -253,6 +253,8 @@ const OWES = `(SELECT COALESCE(SUM(total), 0) FROM orders WHERE user_id = ?2 AND
 const mayOrder = (total, pay) => `EXISTS (SELECT 1 FROM users m WHERE m.id = ?2 AND m.blocked = 0
   AND (m.verified = 1 OR NOT EXISTS (SELECT 1 FROM orders WHERE user_id = ?2 AND ${OPEN}))
   AND (${pay} <> 'khata' OR (m.khata = 1 AND (m.khata_limit IS NULL OR ${total} + ${OWES} <= m.khata_limit))))`;
+// The most, in rupees, that someone can order before the owner has checked their number, so a fake order can't take all the stock.
+const FIRST_MAX = 5000;
 // Items ordered while their stock wasn't counted took nothing off the shelf. Orders from before this was noted count as taken.
 const TAKEN = `COALESCE(json_extract(i.value,'$.counted'), 1) = 1`;
 const putBack = (db, also = "") => db.prepare(`UPDATE products SET stock = stock + (SELECT SUM(json_extract(i.value,'$.qty')) FROM orders o, json_each(o.items) i WHERE o.no = ?1 AND json_extract(i.value,'$.id') = products.id AND ${TAKEN})
@@ -287,6 +289,7 @@ async function readOrder(env, u, body, held = new Map(), no = 0) {
   const total = Math.round(items.reduce((s, i) => s + i.price * i.qty, 0) * 100) / 100;
   // The customer agreed to the total on their screen, so a new price is shown to them first.
   if (typeof body.seen === "number" && body.seen !== total) throw new Fail(409, "Prices have changed. Check the new total, then try again.");
+  if (!u.verified && total > FIRST_MAX) throw new Fail(409, `Your order can be up to ₹${FIRST_MAX.toLocaleString("en-IN")} until the shop has checked your number. Remove something, or message the shop on WhatsApp.`);
   if (pay === "khata" && u.khata_limit !== null) {
     const { n } = await env.DB.prepare(`SELECT COALESCE(SUM(total), 0) AS n FROM orders WHERE user_id = ? AND pay = 'khata' AND ${OPEN} AND no <> ?`).bind(u.id, no).first();
     if (n + total > u.khata_limit) throw new Fail(409, `This is more than your udhaar limit. You have ₹${Math.max(0, Math.floor(u.khata_limit - n))} left. Remove something, or pay another way.`);
