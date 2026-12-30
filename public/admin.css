@@ -10,6 +10,7 @@
 .btn.danger{color:#a3211a}
 .file{position:relative;overflow:hidden}
 .file input{position:absolute;inset:0;opacity:0;cursor:pointer;font-size:0}
+@media (pointer:fine){.cam{display:none}}
 .file:focus-within{outline:3px solid var(--green);outline-offset:2px}
 .notice{background:#fff3cf;border-radius:.7rem;padding:.6rem .9rem;margin:.5rem 0 1rem;max-width:62rem}
 .is-admin input:not([type=checkbox],[type=file]),.is-admin select{min-height:2.75rem;border:1px solid var(--field);border-radius:.7rem;background:#fff;padding:.3rem .7rem;width:100%;min-width:0}
@@ -29,7 +30,7 @@
 .a-row .thumb svg,.a-row .thumb img{height:3rem}
 .a-row .what h2{font-size:1.05rem}
 .a-row label span{display:none}
-.a-cat{display:grid;grid-template-columns:4rem minmax(8rem,22rem) 5rem auto auto auto;justify-content:start;gap:.75rem;align-items:center;padding:.6rem .9rem}
+.a-cat{display:grid;grid-template-columns:4rem minmax(8rem,22rem) 5rem repeat(4,auto);justify-content:start;gap:.75rem;align-items:center;padding:.6rem .9rem}
 .a-cat .thumb svg,.a-cat .thumb img{height:3.5rem}
 .is-admin .orders{margin-bottom:1rem}
 .is-admin .order-top select{width:auto}
@@ -80,7 +81,7 @@
   .a-cat .thumb{width:4rem}
   .is-admin .a-cat>input{flex:1;width:auto}
 }
-@media (max-width:30rem){.e-end{flex-wrap:wrap}}
+@media (max-width:30rem){.a-cat input:not([type=file]){flex:1 1 55%}.e-end{flex-wrap:wrap}}
 .a-bar{display:flex;flex-wrap:wrap;gap:.5rem .75rem;align-items:center;margin-bottom:.75rem}
 .a-bar .dot{width:.7rem;height:.7rem;border-radius:50%;background:var(--green)}
 .a-bar.shut .dot{background:var(--red)}

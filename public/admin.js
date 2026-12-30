@@ -216,7 +216,7 @@
       body(`<form class="a-tools" id="new-cat"><input id="c-name" maxlength="60" placeholder="New category name" aria-label="New category name" required><button class="btn main">Add category</button></form>
         <ul class="a-rows">${data.categories.map((c) => `<li class="a-cat" data-id="${c.id}"><span class="thumb">${categoryArt(c, data.products.filter((p) => p.cat === c.id))}</span>
           <input value="${esc(c.name)}" maxlength="60" data-c="name" aria-label="Category name"><span class="size">${things(data.products.filter((p) => p.cat === c.id).length)}</span>
-          <label class="btn file">Change photo<input type="file" accept="image/*" data-c="photo"></label>${c.image ? `<button type="button" class="btn" data-a="cat-nophoto">Remove photo</button>` : ""}<button type="button" class="btn danger" data-a="cat-delete">Delete</button></li>`).join("")}</ul>`);
+          ${photoButtons("photo")}${c.image ? `<button type="button" class="btn" data-a="cat-nophoto">Remove photo</button>` : ""}<button type="button" class="btn danger" data-a="cat-delete">Delete</button></li>`).join("")}</ul>`);
     },
     shop() {
       const s = data.shop, time = (k, l) => `<div><label for="s-${k}">${l}</label><input id="s-${k}" name="${k}" type="time" value="${s[k]}"></div>`, f = (k, l, t, h) => `<label for="s-${k}">${l}</label><input id="s-${k}" name="${k}" value="${esc(s[k])}" type="${t}" maxlength="300">${h ? `<p class="hint">${h}</p>` : ""}`;
@@ -592,7 +592,9 @@
     p.note = cut ? "" : "The background couldn't be removed, so the original photo is used.";
     if (wanted()) drawPhoto();
   };
-  const photoBox = (label, more = "") => `<div class="e-photo"><div class="pic" id="e-pic"></div><div><label class="btn file">${label}<input type="file" accept="image/*" id="e-file"></label>${more}</div></div>
+  // Two ways to a photo: the phone's camera, or a picture that is already there. Computers have no use for the first, so it hides there.
+  const photoButtons = (c) => `<label class="btn file cam">Take photo<input type="file" accept="image/*" capture="environment" data-c="${c}"></label><label class="btn file">Choose photo<input type="file" accept="image/*" data-c="${c}"></label>`;
+  const photoBox = (more = "") => `<div class="e-photo"><div class="pic" id="e-pic"></div><div>${photoButtons("file")}${more}</div></div>
       <div class="a-tabs e-use" id="e-use" role="group" aria-label="Which photo to use" hidden><button type="button" data-a="use" data-v="cut">Background removed</button><button type="button" data-a="use" data-v="original">Keep original</button></div><p class="sub" id="e-note" role="status"></p>`;
   const drawNote = () => { if ($("e-note").textContent !== editing.photo.note) $("e-note").textContent = editing.photo.note; };
   const drawPhoto = () => {
@@ -613,7 +615,7 @@
   const openDialog = () => { const d = $("edit"); d.onclose = () => { editing = null; }; drawPhoto(); if (!d.open) d.showModal(); };
   const openCatPhoto = (c, file) => {
     editing = { of: c, image: c.image };
-    $("edit").innerHTML = `<form id="cat-photo" novalidate><h2>Photo for ${esc(c.name)}</h2>${photoBox("Choose another")}
+    $("edit").innerHTML = `<form id="cat-photo" novalidate><h2>Photo for ${esc(c.name)}</h2>${photoBox()}
       <p class="error" id="e-error" role="alert"></p><div class="e-end"><button type="button" class="btn" data-a="close">Cancel</button><button class="btn main" id="e-save">Save</button></div></form>`;
     openDialog();
     takePhoto(file);
@@ -635,7 +637,7 @@
       <label for="e-cat">Category</label><select id="e-cat">${data.categories.map((c) => `<option value="${c.id}" ${c.id === e.cat ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
       <h3 class="e-part">Sizes and prices</h3><div id="e-sizes">${list.map(sizeRow).join("")}</div><button type="button" class="btn" data-a="size-on">+ Add another size</button>`;
     d.innerHTML = `<form id="edit-form" novalidate><h2>${p ? "Edit product" : like ? "Add similar" : "Add product"}</h2>${done ? `<p class="notice" role="status">${esc(done)} saved. Add the next one, or tap Close.</p>` : ""}
-      ${photoBox(e.image ? "Change photo" : "Add photo", `<button type="button" class="btn" data-a="nophoto">Remove photo</button>`)}
+      ${photoBox(`<button type="button" class="btn" data-a="nophoto">Remove photo</button>`)}
       <label for="e-name">${like ? "New name" : "Name"}</label><input id="e-name" maxlength="100" value="${esc(e.name)}">
       ${like ? `<details class="e-same"><summary>Same as ${esc(like.name)}: ${esc(list.map((s) => `${s.size ? s.size + " " : ""}${rupees(s.price)}`).join(", "))}</summary>${rest}</details>` : rest}
       <p class="error" id="e-error" role="alert"></p><div class="e-end">${p ? `<button type="button" class="btn danger" data-a="delete">${list.length > 1 ? "Delete all sizes" : "Delete"}</button>` : ""}<button type="button" class="btn" data-a="close">${done ? "Close" : "Cancel"}</button>${like ? `<button class="btn" id="e-again" value="again">Save and add another</button>` : ""}<button class="btn main" id="e-save">Save</button></div></form>`;
@@ -772,7 +774,7 @@
       if (tab === "orders") drawOrders();
     } else if (t.dataset.c === "name") { if (t.value.trim()) saveCat(t.closest("[data-id]").dataset.id, { name: t.value }); else screens.categories(); }
     else if (t.dataset.c === "photo" && t.files[0]) { const file = t.files[0]; openCatPhoto(data.categories.find((c) => c.id === t.closest("[data-id]").dataset.id), file); t.value = ""; }
-    else if (t.id === "e-file" && t.files[0]) { const file = t.files[0]; takePhoto(file); t.value = ""; } // emptied, so the same photo can be chosen again
+    else if (t.dataset.c === "file" && t.files[0]) { const file = t.files[0]; takePhoto(file); t.value = ""; } // emptied, so the same photo can be chosen again
   });
   on("submit", async (e) => {
     e.preventDefault();
