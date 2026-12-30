@@ -117,11 +117,11 @@ const shelf = (title, list, link = "") => (list.length ? `<section class="row-of
 const hero = () => {
   const { banner, banner_note: small, banner_to: to } = DB.shop, offers = onOffer(), c = DB.categories.find((x) => x.id === to);
   const most = Math.max(0, ...offers.map((p) => Math.round((1 - p.price / p.mrp) * 100)));
-  const words = banner ? esc(banner) : !offers.length ? "Groceries from the shop to your door" : offers.length === 1 ? `${rupees(offers[0].mrp - offers[0].price)} off ${esc(offers[0].name)}` : `Up to ${most}% off on ${offers.length} products`;
+  const words = banner ? esc(banner) : !offers.length ? "From our shop to your door" : offers.length === 1 ? `${rupees(offers[0].mrp - offers[0].price)} off ${esc(offers[0].name)}` : `Up to ${most}% off on ${offers.length} products`;
   const button = c && banner ? `<a class="go" href="#${c.id}">Shop now</a>` : offers.length && (!banner || to === "offers") ? `<a class="go" href="#offers">See the offers</a>` : "";
   const list = c && banner ? inCat(c.id) : offers.length > 1 ? offers : known(DB.shop.best).length > 4 ? known(DB.shop.best) : DB.categories.slice(0, 5).flatMap((x) => inCat(x.id).slice(0, 1));
   const photos = list.filter((p) => p.image).slice(0, 3), drawn = list.filter((p) => !p.image).slice(0, 5);
-  return `<section class="hero"><div><h1>${words}</h1><p>${banner && small ? esc(small) : `Pay cash${DB.shop.upi ? " or UPI" : ""}. We deliver, or you collect.`}</p>${button}</div>
+  return `<section class="hero"><div><h1>${words}</h1><p>${banner && small ? esc(small) : `${banner || offers.length ? "" : "Groceries, snacks and everyday needs. "}Pay cash${DB.shop.upi ? " or UPI" : ""}. We deliver, or you collect.`}</p>${button}</div>
     <div class="hero-pic">${photos.length > 2 || !drawn.length ? `<div class="fan">${photos.map(productArt).join("")}</div>` : categoryArt({}, drawn)}</div></section>${toran()}`;
 };
 const home = () => `${hero()}${notices("store")}${shelf("Buy again", known(user?.again))}${shelf("Best sellers", known(DB.shop.best).length > 3 ? known(DB.shop.best) : [])}
