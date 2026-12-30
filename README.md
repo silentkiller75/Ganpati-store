@@ -41,7 +41,7 @@ Later pushes to the branch you connected go live by themselves. They never overw
   Khatabook has no way for other software to connect, so if you also use it, copy each order there yourself.
 - **App**: customers can install the store from **Account** or the bottom of the store page. It updates by itself.
 - **Sizes**: a product can have up to 12 sizes. Open it under **Products**, **Edit**, and tap **Add another size**. Each size has its own price and stock; customers see one product and tap the size.
-- **Add flavour**: tap it next to a product, or **Add another flavour** while adding or editing one. Change the name and add a photo (**Take photo** opens the camera on a phone). Sizes, prices and category are copied.
+- **Add flavour**: tap it next to a product, or **Add another flavour** while adding or editing one. Change the name and add a photo (**Take photo** opens the camera on a phone). **Turn photo** puts a sideways pack upright. Sizes, prices and category are copied.
 - **Delivery points**: list them under **Shop details**, one on each line, like a hostel gate. Customers tap one at checkout instead of typing an address.
 - **Udhaar limit**: set the most a customer may owe under **Customers**. Over it, they can't order until they pay some. It counts everything unpaid in the **Udhaar** tab, not what is already in Khatabook.
 - **Blocking**: tick **Blocked** under **Customers**. They can still log in and see their orders, but can't order or change one.

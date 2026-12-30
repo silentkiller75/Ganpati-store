@@ -283,8 +283,21 @@ const thing = async (session, img, points, mw, mh, again) => {
   return m;
 };
 
+// Whether a small part beside the product looks like the product next to it, and not like what lies around it.
+const belongs = ({ data, width: w, height: h }, list, m, mw, mh) => {
+  const own = new Set(list), at = (i) => (Math.floor((Math.floor(i / mw) + 0.5) * h / mh) * w + Math.floor((i % mw + 0.5) * w / mw)) * 4, sides = [new Set(), new Set()], REACH = 7;
+  for (const i of list) {
+    const x = i % mw, y = Math.floor(i / mw);
+    for (let b = -REACH; b <= REACH; b += 1) for (let a = -REACH; a <= REACH; a += 1) { const u = x + a, v = y + b, j = v * mw + u; if (u >= 0 && v >= 0 && u < mw && v < mh && !own.has(j)) sides[m[j] > EDGE ? 1 : 0].add(j); }
+  }
+  if (!sides[0].size || !sides[1].size) return true;
+  // How far each spot is from the most alike ones on either side.
+  const near = (i, side) => { const q = at(i), all = []; for (const j of side) { const o = at(j); all.push((data[q] - data[o]) ** 2 + (data[q + 1] - data[o + 1]) ** 2 + (data[q + 2] - data[o + 2]) ** 2); } return all.sort((a, b) => a - b)[Math.floor(all.length * 0.1)]; };
+  const some = list.filter((_, i) => i % Math.ceil(list.length / 60) === 0);
+  return some.filter((i) => near(i, sides[1]) < near(i, sides[0])).length > some.length * 0.5;
+};
 // Jars, bottles and boxes look the same left and right. When the shape nearly does, a bite on one side is filled from the other.
-const mirrored = (m, w, h) => {
+const mirrored = (img, m, w, h) => {
   let x0 = w, x1 = -1, area = 0, best = null, most = 0;
   for (let i = 0; i < m.length; i++) if (m[i] > 0.5) { const x = i % w; area++; if (x < x0) x0 = x; if (x > x1) x1 = x; }
   const reach = Math.round((x1 - x0) * 0.04);
@@ -294,7 +307,33 @@ const mirrored = (m, w, h) => {
     if (both > most) { most = both; best = sum; }
   }
   if (most / (2 * area - most) < 0.93) return m;
-  return m.map((v, i) => { const x = i % w, o = best - x; return v > 0.5 || (o >= 0 && o < w && m[i - x + o] > 0.5) ? 1 : 0; });
+  const full = m.map((v, i) => { const x = i % w, o = best - x; return v > 0.5 || (o >= 0 && o < w && m[i - x + o] > 0.5) ? 1 : 0; });
+  groups(w, h, (i) => full[i] && m[i] <= 0.5, (list) => { if (!belongs(img, list, m, w, h)) for (const i of list) full[i] = 0; }); // it was paper after all
+  return full;
+};
+// A sheet of paper on a dark floor stands out more than the product on it, so the first model may take the whole sheet.
+// The sign of that: the shape is large, and all along its rim it is one plain pale colour. Gives only the sheet then,
+// with the floor painted over, so that the product is the one thing left to find.
+const sheet = ({ data, width: w, height: h }, sure, mw, mh) => {
+  const m = sure.map((v) => (v > EDGE ? 1 : 0)), size = Math.max(mw, mh), at = (i) => (Math.floor((Math.floor(i / mw) + 0.5) * h / mh) * w + Math.floor((i % mw + 0.5) * w / mw)) * 4;
+  groups(mw, mh, (i) => !m[i], (list, edge) => { if (!edge) for (const i of list) m[i] = 1; });
+  if (amount(m, 0.5) < 0.35) return null;
+  const deep = far(m, mw, mh, 0), rim = [];
+  for (let i = 0; i < m.length; i++) if (deep[i] > size * 0.012 && deep[i] < size * 0.05) rim.push(at(i));
+  const [r, g, b] = [0, 1, 2].map((c) => rim.map((q) => data[q + c]).sort((x, y) => x - y)[rim.length >> 1]);
+  if (!rim.length || Math.min(r, g, b) < 100 || Math.max(r, g, b) - Math.min(r, g, b) > 45) return null;
+  const pale = rim.filter((q) => { const lo = Math.min(data[q], data[q + 1], data[q + 2]), hi = Math.max(data[q], data[q + 1], data[q + 2]); return lo > 60 && hi - lo < 50; }).length;
+  if (pale < rim.length * 0.85) return null;
+  // The sheet from its first to its last spot in each row, a little in from its border.
+  const inner = m.map((_, i) => (deep[i] > size * 0.012 ? 1 : 0)), from = new Int32Array(mh).fill(-1), to = new Int32Array(mh).fill(-1);
+  let x0 = mw, x1 = -1, y0 = mh, y1 = -1;
+  for (let i = 0; i < inner.length; i++) if (inner[i]) { const x = i % mw, y = (i - x) / mw; if (from[y] < 0) from[y] = x; to[y] = x; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; y1 = y; }
+  const left = Math.floor(x0 * w / mw), top = Math.floor(y0 * h / mh), cw = Math.ceil((x1 + 1) * w / mw) - left, ch = Math.ceil((y1 + 1) * h / mh) - top, out = new ImageData(cw, ch);
+  for (let y = 0; y < ch; y++) {
+    const row = Math.min(y1, Math.floor((y + top + 0.5) * mh / h)), a = Math.ceil(Math.max(0, from[row]) * w / mw), z = from[row] < 0 ? w - 1 : Math.floor((to[row] + 1) * w / mw) - 1;
+    for (let x = 0; x < cw; x++) { const q = ((y + top) * w + Math.min(z, Math.max(a, x + left))) * 4, o = (y * cw + x) * 4; for (let c = 0; c < 4; c++) out.data[o + c] = data[q + c]; }
+  }
+  return out;
 };
 // Takes away something lower that stands right beside the product, such as another pack. The sign of that: the product's
 // side runs straight down, steps out, and in the photo it goes on straight down to the ground.
@@ -311,6 +350,10 @@ const alone = ({ data, width: w, height: h }, m, mw, mh) => {
       let fits = 0, free = 0, y = top + Math.round(high * 0.03);
       for (; y <= bottom && last[y] - at(y) < 3; y++) { free++; if (Math.abs(last[y] - at(y)) <= 1.5) fits++; }
       if (free < high * 0.2 || fits < free * 0.85 || bottom - y < high * 0.12) continue;
+      // Another pack begins with a step. A bag that only gets wider towards its foot does so little by little.
+      let widest = 0;
+      for (let v = y; v <= bottom; v++) widest = Math.max(widest, last[v] - at(v));
+      if (last[Math.min(bottom, y + Math.round(high * 0.04))] - at(y) < widest * 0.7) continue;
       let beyond = 0, cut = 0, change = 0, rows = 0;
       for (let v = y; v <= bottom; v++) {
         const x = at(v);
@@ -330,8 +373,8 @@ const alone = ({ data, width: w, height: h }, m, mw, mh) => {
 };
 // Follows the outline of the product as one calm line, and moves that line onto the real edge in the photo.
 // Gives lines in photo points: clockwise around the product, the other way around an opening such as a handle's.
-const trace = ({ data, width: w, height: h }, m, mw, mh) => {
-  const shape = mirrored(m, mw, mh), at = (a, x, y) => x >= 0 && y >= 0 && x < mw && y < mh && a[y * mw + x] > 0.5, on = (x, y) => at(shape, x, y);
+const trace = (img, m, mw, mh) => {
+  const { data, width: w, height: h } = img, shape = mirrored(img, m, mw, mh), at = (a, x, y) => x >= 0 && y >= 0 && x < mw && y < mh && a[y * mw + x] > 0.5, on = (x, y) => at(shape, x, y);
   const next = new Map(), W = mw + 1;
   const step = (a, b, c, d) => { const k = b * W + a; if (!next.has(k)) next.set(k, []); next.get(k).push(d * W + c); };
   for (let y = 0; y < mh; y++) for (let x = 0; x < mw; x++) if (on(x, y)) {
@@ -455,7 +498,7 @@ const filled = (lines, w, h) => {
 
 const EDGE = 0.45, PART = 0.6;
 const amount = (m, edge) => m.reduce((n, v) => n + (v > edge), 0) / m.length;
-const cut = async (img) => {
+const cut = async (img, onSheet) => {
   const { data, width: w, height: h } = img, { finder, toucher } = await (ready ??= start().catch((x) => { ready = null; throw x; }));
   const size = (side) => { const k = side / Math.max(w, h); return [Math.max(2, Math.round(w * k)), Math.max(2, Math.round(h * k))]; }, [mw, mh] = size(400);
   // Two looks with different margins: a part one of them misses, the other mostly finds.
@@ -464,6 +507,8 @@ const cut = async (img) => {
   groups(mw, mh, (i) => all[i] > EDGE, (list) => found.push(list));
   const biggest = Math.max(0, ...found.map((l) => l.length));
   for (const l of found) if (l.length < biggest * 0.1) for (const i of l) all[i] = 0;
+  const paperOnly = !onSheet && sheet(img, all, mw, mh), done = paperOnly && await cut(paperOnly, true);
+  if (done) return done;
   let m = all, near = false;
   for (const part of [PART, 0.3]) { // when only a picture printed on the pack was found, once more with points further apart
     const points = middle(all, mw, mh, part), next = points.length ? await thing(toucher, img, points, mw, mh, PART) : null;
@@ -471,6 +516,14 @@ const cut = async (img) => {
   }
   if (near) m = alone(img, m, mw, mh);
   const paper = around(img, m, mw, mh);
+  // The second model at times leaves out a small part that the first one is sure of, such as a dark seal. A hand is not small.
+  if (near) {
+    let more = all.map((v, i) => (v > 0.8 && m[i] <= EDGE ? 1 : 0));
+    for (const [size, value] of [[1, 0], [2, 1]]) more = spread(more, mw, mh, size, value);
+    const most = amount(m, EDGE) * m.length * 0.05, parts = [];
+    groups(mw, mh, (i) => more[i] && all[i] > 0.6, (list) => { if (list.length < most && list.some((i) => m[i] > EDGE)) parts.push(list.filter((i) => m[i] <= EDGE)); });
+    for (const list of parts.filter((l) => l.length && belongs(img, l, m, mw, mh))) for (const i of list) m[i] = 1;
+  }
   groups(mw, mh, (i) => m[i] <= EDGE, (list, edge) => { // a hole in the product is filled, unless it is surely open, such as the handle of a cup
     if (edge) return;
     const sum = list.reduce((t, i) => t + m[i], 0) / list.length, real = list.length > 80 && (sum < 0.08 || (paper.plain && sum < 0.25 && list.filter((i) => {

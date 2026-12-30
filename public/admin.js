@@ -558,12 +558,15 @@
     g.putImageData(photo, 0, 0);
   };
   // The product standing upright on a white square, with a soft shadow and the same margin for all.
-  const onWhite = ({ photo, tilt, box: [x0, y0, x1, y1], paper }) => {
+  // turns: how many quarters the owner turned it, clockwise.
+  const onWhite = ({ photo, tilt, box, paper }, turns = 0) => {
+    let [x0, y0, x1, y1] = box;
+    for (let i = 0; i < turns; i++) [x0, y0, x1, y1] = [-y1, x0, -y0, x1];
     const raw = document.createElement("canvas"), from = document.createElement("canvas"), c = document.createElement("canvas"), k = (SIZE * 0.88) / Math.max(x1 - x0, y1 - y0);
     const w = from.width = Math.ceil((x1 - x0) * k) + 2, h = from.height = Math.ceil((y1 - y0) * k) + 2, x = (SIZE - w) / 2, y = (SIZE - h) / 2 - 6, z = SIZE / 700, f = from.getContext("2d"), g = c.getContext("2d");
     raw.width = photo.width; raw.height = photo.height; raw.getContext("2d").putImageData(photo, 0, 0);
     f.imageSmoothingQuality = "high";
-    f.setTransform(k, 0, 0, k, 1 - x0 * k, 1 - y0 * k); f.rotate(-tilt); f.drawImage(raw, 0, 0);
+    f.setTransform(k, 0, 0, k, 1 - x0 * k, 1 - y0 * k); f.rotate((turns * Math.PI) / 2 - tilt); f.drawImage(raw, 0, 0);
     develop(f, w, h, paper);
     c.width = c.height = SIZE;
     g.fillStyle = "#fff"; g.fillRect(0, 0, SIZE, SIZE);
@@ -575,31 +578,38 @@
       g.shadowColor = `rgba(20,22,28,${dark})`; g.shadowBlur = blur * z;
       g.drawImage(from, 0, h - foot, w, foot, x - 2000 - left, y + h - 2 * z - tall * (1 - down), w + left + right, tall);
     }
-        g.shadowColor = "rgba(20,22,28,.13)"; g.shadowBlur = 5 * z; g.drawImage(from, x - 2000, y); // so that a white pack still shows on white
+    g.shadowColor = "rgba(20,22,28,.13)"; g.shadowBlur = 5 * z; g.drawImage(from, x - 2000, y); // so that a white pack still shows on white
     g.shadowColor = "transparent"; g.shadowOffsetX = 0;
     g.drawImage(from, x, y);
     return c;
   };
-  // editing.photo is a new photo that isn't uploaded yet: { original, cut, use: "cut" or "original", failed, note }.
+  const quarter = (from) => {
+    const c = document.createElement("canvas"), g = c.getContext("2d");
+    c.width = from.height; c.height = from.width;
+    g.translate(c.width, 0); g.rotate(Math.PI / 2); g.drawImage(from, 0, 0);
+    return c;
+  };
+  // editing.photo is a new photo that isn't uploaded yet: { original, cut, found, turns, use: "cut" or "original", failed, note }.
+  // found is what the cutter gave, kept so that the product can be turned with its light and shadow in the right place.
   const takePhoto = async (file) => {
     const mine = editing, here = () => mine === editing;
     $("e-error").textContent = ""; $("e-save").disabled = true;
     let big;
     try { big = await opened(file, 1600); } catch (x) { if (here()) { $("e-error").textContent = x.message; drawPhoto(); } return; }
     if (!here()) return;
-    const p = mine.photo = { original: scaled(big, SIZE), cut: null, use: "cut", failed: false, note: "Removing the background…" }, wanted = () => here() && mine.photo === p;
+    const p = mine.photo = { original: scaled(big, SIZE), cut: null, found: null, turns: 0, use: "cut", failed: false, note: "Removing the background…" }, wanted = () => here() && mine.photo === p;
     drawPhoto();
     const cut = await cutOut(big, () => {
       if (wanted()) onLoad = (part) => { p.note = part < 1 ? `Getting ready, only the first time: ${Math.floor(part * 10) * 10}%` : "Removing the background…"; if (wanted()) drawNote(); };
       return wanted();
     });
-    if (cut) p.cut = onWhite(cut); else { p.use = "original"; p.failed = true; }
+    if (cut) { p.found = cut; p.cut = onWhite(cut, p.turns); } else { p.use = "original"; p.failed = true; }
     p.note = cut ? "" : "The background couldn't be removed, so the original photo is used.";
     if (wanted()) drawPhoto();
   };
   // Two ways to a photo: the phone's camera, or a picture that is already there. Computers have no use for the first, so it hides there.
   const photoButtons = (c) => `<label class="btn file cam">Take photo<input type="file" accept="image/*" capture="environment" data-c="${c}"></label><label class="btn file">Choose photo<input type="file" accept="image/*" data-c="${c}"></label>`;
-  const photoBox = (more = "") => `<div class="e-photo"><div class="pic" id="e-pic"></div><div>${photoButtons("file")}${more}</div></div>
+  const photoBox = (more = "") => `<div class="e-photo"><div class="pic" id="e-pic"></div><div>${photoButtons("file")}<button type="button" class="btn" id="e-turn" data-a="turn" hidden>Turn photo</button>${more}</div></div>
       <div class="a-tabs e-use" id="e-use" role="group" aria-label="Which photo to use" hidden><button type="button" data-a="use" data-v="cut">Background removed</button><button type="button" data-a="use" data-v="original">Keep original</button></div><p class="sub" id="e-note" role="status"></p>`;
   const drawNote = () => { if ($("e-note").textContent !== editing.photo.note) $("e-note").textContent = editing.photo.note; };
   const drawPhoto = () => {
@@ -608,6 +618,7 @@
     else { $("e-pic").innerHTML = editing.of ? categoryArt(editing.of, []) : productArt({ ...editing, name: $("e-name").value || "New" }); $("e-note").textContent = ""; }
     $("e-pic").classList.toggle("busy", waiting);
     $("e-use").hidden = !p || p.failed;
+    $("e-turn").hidden = !p;
     $("e-use").querySelectorAll("button").forEach((b) => { b.setAttribute("aria-pressed", p?.use === b.dataset.v); });
     $("edit").querySelectorAll("#e-save, #e-again, #e-flavour").forEach((b) => { b.disabled = waiting || !!editing.saving || (!!editing.of && !p); }); // no saving while the photo isn't ready
     const none = view.querySelector('[data-a="nophoto"]');
@@ -710,6 +721,7 @@
     again: () => { editing.again = true; $("edit-form").requestSubmit(); }, // saves this one, then asks for the next flavour
     close: () => $("edit").close(),
     nophoto: () => { editing.image = ""; editing.photo = null; drawPhoto(); },
+    turn: () => { const p = editing.photo; p.turns = (p.turns + 1) % 4; p.original = quarter(p.original); if (p.found) p.cut = onWhite(p.found, p.turns); drawPhoto(); },
     use: (b) => { editing.photo.use = b.dataset.v; drawPhoto(); },
     delete: async (b) => {
       if (!sure(b, "Tap again to delete")) return;
