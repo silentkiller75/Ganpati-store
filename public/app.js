@@ -276,7 +276,7 @@ const waLink = (o) => {
   const parts = [
     [`*${o.edited ? "CHANGED ORDER" : "ORDER"} ${o.no}*`, ...(o.edited ? ["Use this list, not the earlier one."] : [])],
     [`*${user.name}*`, user.phone],
-    o.items.length && ["*Items*", ...o.items.map((i) => `*${i.qty} x* ${i.name}${i.size ? `, ${i.size}` : ""} = ${rupees(i.price * i.qty)}`)],
+    o.items.length && ["*Items*", ...o.items.map((i) => `*${i.qty} x* ${i.name}${i.size ? `, ${i.size}` : ""} (${rupees(i.price)} each) = ${rupees(i.price * i.qty)}`)],
     o.items.length && [...(o.fee ? [`Delivery charge = ${rupees(o.fee)}`] : []), `*TOTAL = ${rupees(o.total)}*`],
     [`*Payment:* ${payName(o)}`],
     o.address !== null && (o.address ? ["*Deliver to:*", o.address] : ["*Customer will collect it from the shop*"]),
