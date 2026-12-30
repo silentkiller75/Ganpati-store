@@ -322,6 +322,70 @@ try {
     await save({ blocked: false });
     assert.equal((await d.go("POST", "/api/orders", { items })).status, 200);
   });
+  await test("hisab: adding, part payment, advance, undo and double taps keep every rupee", async () => {
+    const h = new Browser(), item = P[13], p = item.price, items = [{ id: item.id, qty: 1 }], day = Math.floor((Date.now() / 1000 + 19800) / 86400);
+    await h.go("POST", "/api/signup", { name: "Hari", phone: "9000000009", pin: "394827" });
+    const { id } = (await admin.go("GET", "/api/admin/customers?q=9000000009")).customers[0], at = "/api/admin/khata", limit = 500 + p;
+    await admin.go("PUT", "/api/admin/customers/" + id, { khata: true, khata_link: "", verified: true, khata_limit: limit });
+    let k = 0;
+    const post = (kind, amount, x = {}) => admin.go("POST", at, { user: id, kind, amount, key: `hisab-test-key-${++k}`, ...x }), see = () => admin.go("GET", at + "/" + id);
+    for (const bad of [0, -5, "x", 1e7]) assert.equal((await post("paid", bad)).status, 400);
+    assert.equal((await post("add", 10, { day: day + 1 })).status, 400);
+    assert.equal((await post("free", 10)).status, 400);
+    assert.equal((await post("add", 10, { user: "nobody" })).status, 404);
+    // Old notebook amounts, on older days. The second is sent twice, as by a double tap.
+    await post("add", 200, { day: day - 70, note: "Old notebook" });
+    const twice = { key: "hisab-test-twice", day: day - 40, note: "Milk" };
+    await Promise.all([post("add", 100, twice), post("add", 100, twice)]);
+    let r = await see();
+    assert.deepEqual([r.owes, r.extra, r.due.map((d) => d.note)], [300, 0, ["Old notebook", "Milk"]]);
+    // Counting only up to an earlier day.
+    const list = async (q = "") => (await admin.go("GET", at + q)).people.find((x) => x.id === id);
+    assert.deepEqual([(await list()).owes, (await list("?till=" + (day - 50))).owes, (await list()).n], [300, 200, 2]);
+    // The limit counts these amounts too.
+    const o = (await h.go("POST", "/api/orders", { items, pay: "khata" })).order;
+    assert.equal((await post("add", 200, { note: "Counter" })).owes, 500 + p);
+    assert.match((await h.go("POST", "/api/orders", { items, pay: "khata" })).error, /udhaar limit/);
+    // A part payment covers the oldest entry, and the rest waits.
+    r = await post("paid", 250);
+    assert.deepEqual([r.owes, r.extra, r.due.length, r.due[0].note], [250 + p, 50, 3, "Milk"]);
+    const tick = (status, no = o.no) => admin.go("PUT", "/api/admin/orders/" + no, { status, total: o.total });
+    assert.match((await tick("done")).error, /already given ₹50/);
+    // Paying all of it clears the rest, but today's order stays until the owner ticks it, as it may not be delivered yet.
+    r = await post("paid", 250 + p);
+    assert.deepEqual([r.owes, r.extra, r.due.map((d) => d.id)], [0, p, [o.no]]);
+    assert.equal((await tick("done")).status, 200);
+    assert.deepEqual([(await see()).owes, (await see()).extra], [0, 0]);
+    // Unticking brings the order back, and its money too.
+    await tick("new");
+    assert.deepEqual([(await see()).owes, (await see()).extra], [0, p]);
+    await tick("done");
+    // An advance is kept, and the customer sees the same numbers.
+    r = await post("paid", 30);
+    assert.deepEqual([r.owes, r.extra], [-30, 30]);
+    const own = await h.go("GET", "/api/khata");
+    assert.deepEqual([own.owes, own.paid.length, own.id, own.phone], [-30, 3, undefined, undefined]);
+    assert.equal((await b.go("GET", "/api/khata")).due.length, 0);
+    assert.equal((await guest.go("GET", "/api/khata")).status, 401);
+    // Taking payments back, newest first, ends where it began.
+    const [p3, p2, p1] = r.paid.map((x) => x.id);
+    assert.equal((await admin.go("PUT", at + "/" + p1, {})).status, 409);
+    await admin.go("PUT", at + "/" + p3, {});
+    await Promise.all([1, 2].map(() => admin.go("PUT", at + "/" + p2, {})));
+    r = await admin.go("PUT", at + "/" + p1, {});
+    assert.deepEqual([r.owes, r.extra, r.due.length, r.paid.length], [500 + p, 0, 4, 0]);
+    assert.equal((await h.go("GET", "/api/orders")).orders[0].status, "new");
+    r = await admin.go("PUT", at + "/" + r.due.find((d) => d.note === "Counter").id, {});
+    assert.equal(r.owes, 300 + p);
+    // A cash order that was not paid goes into the hisab.
+    const c = (await h.go("POST", "/api/orders", { items })).order;
+    assert.equal((await admin.go("PUT", "/api/admin/orders/" + c.no, { khata: true, total: c.total + 1 })).status, 409);
+    assert.equal((await admin.go("PUT", "/api/admin/orders/" + c.no, { khata: true, total: c.total })).status, 200);
+    assert.equal((await see()).owes, 300 + 2 * p);
+    // Without a hisab payment, ticking an order still just clears that order. Cancelling does too.
+    await tick("done"); await tick("cancelled", c.no);
+    assert.deepEqual([(await see()).owes, (await see()).extra], [300, 0]);
+  });
   await test("finding orders by number, phone, name and day", async () => {
     const find = async (q) => (await admin.go("GET", "/api/admin/orders?" + q)).orders, all = await find("");
     assert.deepEqual((await find("q=" + no)).map((o) => o.no), [no]);
@@ -334,7 +398,7 @@ try {
   });
   await test("backup gives every row, but no login or alert keys", async () => {
     const { tables, make, images } = await admin.go("GET", "/api/admin/backup");
-    assert.deepEqual(tables, ["shop", "categories", "products", "users", "orders"]);
+    assert.deepEqual(tables, ["shop", "categories", "products", "users", "orders", "ledger"]);
     assert.ok(images.length >= 2 && make.some((m) => m.name === "orders_key") && make[0].type === "table");
     await admin.go("GET", "/api/admin/push"); // makes the alert key
     assert.ok(!(await admin.go("GET", "/api/admin/backup?table=shop")).rows.some((r) => r.key === "push_key"));
@@ -400,7 +464,7 @@ try {
     assert.equal((await admin.go("GET", "/api/admin/latest")).no, live[0].no);
   });
   await test("new admin pages are closed to customers", async () => {
-    for (const [m, p] of [["GET", "report"], ["GET", "most"], ["GET", "latest"], ["GET", "customers"], ["PUT", "customers/x"], ["PUT", "open"], ["PUT", "edits"], ["GET", "backup"], ["GET", "backup?table=users"], ["PUT", "backup"], ["GET", "push"], ["PUT", "push"]])
+    for (const [m, p] of [["GET", "report"], ["GET", "most"], ["GET", "latest"], ["GET", "customers"], ["PUT", "customers/x"], ["GET", "khata"], ["GET", "khata/x"], ["POST", "khata"], ["PUT", "khata/1"], ["PUT", "open"], ["PUT", "edits"], ["GET", "backup"], ["GET", "backup?table=users"], ["PUT", "backup"], ["GET", "push"], ["PUT", "push"]])
       assert.equal((await a.go(m, "/api/admin/" + p, m === "GET" ? undefined : {})).status, 401, p);
   });
   await test("PIN guessing is locked after 5 tries, even with the right PIN", async () => {
@@ -430,7 +494,7 @@ try {
     }
     const all = (await admin.go("GET", "/api/admin/orders")).orders.filter((o) => o.phone === "9123456780").map((o) => o.no);
     assert.deepEqual(seen, all);
-    assert.equal((await admin.go("GET", "/api/admin/customers?skip=1")).customers.length, 4);
+    assert.equal((await admin.go("GET", "/api/admin/customers?skip=1")).customers.length, 5);
   });
   await test("log out works, and nobody can delete an account", async () => {
     const old = { ...a.jar };

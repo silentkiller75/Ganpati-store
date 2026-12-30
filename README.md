@@ -35,10 +35,12 @@ Later pushes to the branch you connected go live by themselves. They never overw
 - **New order sound**: turn it on under **Orders**, **Sound and order settings**, each time you open admin, and keep that page open. It checks every 20 seconds.
 - **UPI in advance**: the customer gets a QR code with the amount. The site can't see your bank, so check your UPI app
   and tick **Money received** yourself.
-- **Udhaar**: tick it for a customer under **Customers**. Khatabook has no way for other software to connect, so copy each
-  udhaar order into Khatabook yourself and tick **Written in Khatabook**.
+- **Udhaar**: tick it for a customer under **Customers**. The **Udhaar** tab adds up what each customer owes: unpaid udhaar
+  orders, and old notebook or counter amounts you add. **Money received** pays the oldest entries first; what is left over waits for
+  the next ones. **Send hisab** opens WhatsApp with the whole list. On a cash order that wasn't paid, tap **Put in udhaar**.
+  Khatabook has no way for other software to connect, so if you also use it, copy each order there yourself.
 - **App**: customers can install the store from **Account** or the bottom of the store page. It updates by itself.
-- **Udhaar limit**: set the most a customer may owe under **Customers**. It counts udhaar orders on this site that aren't ticked **Paid**, not what is already in Khatabook.
+- **Udhaar limit**: set the most a customer may owe under **Customers**. It counts everything unpaid in the **Udhaar** tab, not what is already in Khatabook.
 - **Blocking**: tick **Blocked** under **Customers**. They can still log in and see their orders, but can't order or change one.
 - **Finding orders**: under **Orders**, search by order number, name or phone, and choose the day, the time of day or the payment.
 - **Sales report**: shows what sells most today, in the last 7 days and in the last 30 days, then your sales for any days you choose. Tap a bar to see only that day. **Download for Excel** saves the orders you are looking at.

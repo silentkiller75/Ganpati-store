@@ -27,12 +27,14 @@ console.log = () => {};
 await go(worker, "POST", "/api/signup", { name: "Asha", phone: "9876543210", pin: "493817" });
 const { order: old } = await go(worker, "POST", "/api/orders", order);
 db.run("UPDATE users SET verified = 1");
-// Take the newest column away again and put back the version that the live store had then.
-db.run("ALTER TABLE orders DROP COLUMN fee");
+// Take the newest columns and table away again and put back the version that the live store had then.
+for (const sql of ["ALTER TABLE orders DROP COLUMN fee", "DROP TABLE ledger", "ALTER TABLE orders DROP COLUMN paid_by", "ALTER TABLE users DROP COLUMN extra"]) db.run(sql);
 db.run("UPDATE shop SET value = '7' WHERE key = 'schema'");
 const { default: fresh } = await import("../src/worker.js?again"); // as after a deploy, nothing kept in memory
 const next = await go(fresh, "POST", "/api/orders", order), { orders } = await go(fresh, "GET", "/api/orders");
+const mine = await go(fresh, "GET", "/api/khata");
 console.log = log;
+assert.deepEqual([mine.status, mine.owes, mine.due], [200, 0, []]);
 assert.equal(next.status, 200);
 assert.deepEqual(orders.map((o) => [o.no, o.total, o.fee]), [[next.order.no, old.total, 4], [old.no, old.total, 0]]);
 console.log("Upgrade check passed.");

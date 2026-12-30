@@ -177,7 +177,7 @@
     catchUp().then(() => { if ($("b-space")) $("b-space").textContent = spaceWords(); }).catch(() => {});
   };
 
-  const TABS = { orders: "Orders", products: "Products", report: "Sales report", categories: "Categories", shop: "Shop details", customers: "Customers" };
+  const TABS = { orders: "Orders", khata: "Udhaar", products: "Products", report: "Sales report", categories: "Categories", shop: "Shop details", customers: "Customers" };
   const frame = () => {
     leaveReport();
     view.innerHTML = `<div class="a-top"><h1>Shop admin</h1><p class="links"><a href="#store">View store</a><button type="button" data-a="logout">Log out</button></p></div>
@@ -247,10 +247,75 @@
         showOrders: (l) => { look = { ...l }; show = ""; seek = ""; tab = "orders"; frame(); scrollTo(0, 0); },
       }, reportLook);
     },
+    async khata() {
+      body(`<p class="sub">Every customer's unpaid udhaar is added up here. Tap a name to see the hisab, send it on WhatsApp or write down money received. New people: tick “Udhaar” in Customers first.</p>
+        <div class="a-tabs" role="group" aria-label="Count up to">${[["", "Till today"], ["1", `Till ${lastDay()}`]].map(([k, v]) => `<button type="button" data-a="till" data-v="${k}" aria-pressed="${tillLast === !!k}">${v}</button>`).join("")}<input id="k-find" type="search" placeholder="Find by name or number" aria-label="Find a customer"></div>
+        <dl class="stats" id="k-stats"></dl><ul class="a-rows a-owing" id="k-rows"><li class="sub">Loading</li></ul>`);
+      await loadOwing();
+    },
     async customers() {
       body(`<p class="sub">Tick “Udhaar” for people you give credit to. Only they can choose it when ordering. “Blocked” stops someone from ordering; their account and orders stay. “Has the app” shows once they open the installed app and are logged in.</p><div class="a-tools two"><input id="p-find" type="search" placeholder="Find by name or number" aria-label="Find a customer"></div><ul class="a-rows a-people" id="p-rows"></ul><button type="button" class="btn" id="p-more" data-a="more-people" hidden>Show more customers</button>`);
       await findPeople("");
     },
+  };
+
+  // ---- hisab: what each customer owes ----
+  let owing = [], tillLast = false, hisab = null;
+  const IN = { timeZone: "Asia/Kolkata" };
+  const onDay = (t) => new Date(t * 1000).toLocaleDateString("en-IN", { ...IN, day: "numeric", month: "short" });
+  const monthOf = (t) => new Date(t * 1000).toLocaleDateString("en-IN", { ...IN, month: "long", year: "numeric" });
+  const thisMonth = () => span({ period: "month" })[0]; // its first day
+  const fullDay = (d) => new Date(d * 864e5).toLocaleDateString("en-IN", { timeZone: "UTC", day: "numeric", month: "long" });
+  const lastDay = () => fullDay(thisMonth() - 1);
+  // When each hisab was last sent, kept on this device only.
+  const sent = () => { try { return JSON.parse(localStorage.getItem("ganpati-hisab")) || {}; } catch { return {}; } };
+  const loadOwing = async () => {
+    const last = tillLast, r = await run(() => api("GET", `/admin/khata${last ? `?till=${thisMonth()}` : ""}`));
+    if (r && last === tillLast && $("k-rows")) { owing = r.people; drawOwing(); }
+  };
+  const drawOwing = () => {
+    const q = $("k-find").value.trim().toLowerCase(), list = owing.filter((u) => u.name.toLowerCase().includes(q) || u.phone.includes(q)), who = owing.filter((u) => u.owes > 0), when = sent();
+    $("k-stats").innerHTML = [["Total udhaar", rupees(who.reduce((s, u) => s + u.owes, 0))], ["People who owe", who.length]].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
+    $("k-rows").innerHTML = list.map((u) => `<li><button type="button" data-a="hisab" data-id="${u.id}"><span><b>${esc(u.name)}</b><span class="size">${u.phone}${u.n ? ` · ${u.n} unpaid since ${onDay(u.since)}` : ""}${when[u.id] ? ` · <span class="ok">Hisab sent ${onDay(when[u.id])}</span>` : ""}</span></span><b class="k-sum">${u.owes < 0 ? `<span class="size">Advance</span> ${rupees(-u.owes)}` : rupees(u.owes)}</b></button></li>`).join("") || `<li class="sub">${q ? "Nobody matches." : "No udhaar yet. Tick “Udhaar” for a customer in Customers, or tap “Put in udhaar” on an order."}</li>`;
+  };
+  // The unpaid entries up to the chosen day, by month.
+  const adding = (h) => {
+    const cut = tillLast ? thisMonth() * 86400 - 19800 : Infinity, due = h.due.filter((d) => d.created < cut), months = new Map();
+    for (const d of due) { const m = monthOf(d.created); months.set(m, [...(months.get(m) || []), d]); }
+    return { due, months: [...months].map(([name, list]) => ({ name, list, sum: list.reduce((s, d) => s + d.amount, 0) })), total: Math.round((due.reduce((s, d) => s + d.amount, 0) - h.extra) * 100) / 100 };
+  };
+  const hisabText = (h) => {
+    const { months, total } = adding(h);
+    return [`*HISAB, GANPATI MART*\n${h.name}\nTill ${tillLast ? lastDay() : fullDay(dayNo())}`,
+      ...months.map((m) => `*${m.name}*\n${m.list.map((d) => `${onDay(d.created)}, ${d.kind === "order" ? `order ${d.id}` : d.note || "Old hisab"} = ${rupees(d.amount)}`).join("\n")}${months.length > 1 ? `\n${m.name.split(" ")[0]} total = ${rupees(m.sum)}` : ""}`),
+      `${h.extra > 0 ? `Already received = ${rupees(h.extra)}\n` : ""}*TOTAL TO PAY = ${rupees(Math.max(0, total))}*`,
+      `${data.shop.upi && total > 0 ? `Pay by UPI to ${data.shop.upi}\n` : ""}See every item in your account: ${location.origin}/#account`].join("\n\n");
+  };
+  const drawHisab = (words = "", bad) => {
+    const h = hisab, d = $("edit"), { months, total } = adding(h);
+    h.key = crypto.randomUUID();
+    d.innerHTML = `<div class="hisab"><h2>${esc(h.name)}</h2><p class="size">${h.phone} · Till ${tillLast ? lastDay() : "today"}</p><p id="k-said" class="${bad ? "error" : "ok"}" role="status">${esc(words)}</p>
+      <p class="total"><span>${total < 0 ? "Advance with you" : "Total to pay"}</span><b>${rupees(Math.abs(total))}</b></p>
+      ${total > 0 ? `<a class="btn main k-send" data-a="hisab-sent" href="${waTo(h.phone, hisabText(h))}" target="_blank" rel="noopener">Send hisab on WhatsApp</a>` : ""}
+      <form id="k-paid" novalidate><label for="k-got">Money received ₹</label><div class="k-line"><input id="k-got" type="number" min="1" step="any" inputmode="decimal" value="${total > 0 ? total : ""}"><button class="btn main">Save</button></div><p class="size">Change the amount if they paid only a part. The oldest entries are paid first.</p></form>
+      ${months.map((m) => `<h3><span>${m.name}</span><span>${rupees(m.sum)}</span></h3><ul>${m.list.map((x) => `<li><span>${onDay(x.created)} · ${x.kind === "order" ? `Order ${x.id}` : "Written by you"}<span class="size">${esc(x.note || "Old hisab")}</span></span><span>${rupees(x.amount)}${x.kind === "add" ? `<button type="button" class="k-undo" data-a="hisab-undo" data-id="${x.id}">Remove</button>` : ""}</span></li>`).join("")}</ul>`).join("") || `<p class="sub">Nothing unpaid.</p>`}
+      ${h.extra > 0 ? `<p class="fee"><span>Money already received</span><span>− ${rupees(h.extra)}</span></p>` : ""}
+      <details><summary>Add old notebook or counter udhaar</summary><form id="k-add" novalidate><div class="e-two"><div><label for="k-note">What for</label><input id="k-note" maxlength="100" placeholder="Old notebook hisab"></div><div><label for="k-amount">Amount ₹</label><input id="k-amount" type="number" min="1" step="any" inputmode="decimal"></div></div><label for="k-day">Date</label><div class="k-line"><input id="k-day" type="date" value="${iso(dayNo())}" max="${iso(dayNo())}"><button class="btn main">Add</button></div></form></details>
+      ${h.paid.length ? `<details><summary>Payments received</summary><ul>${h.paid.map((p, i) => `<li><span>${onDay(p.created)}</span><span>${rupees(p.amount)}${i ? "" : `<button type="button" class="k-undo" data-a="hisab-undo" data-id="${p.id}">Undo</button>`}</span></li>`).join("")}</ul></details>` : ""}
+      <div class="e-end"><button type="button" class="btn" data-a="close">Close</button></div></div>`;
+  };
+  // Saves one entry, or takes one back, and shows the new hisab. A failed try keeps its key, so trying again can't save it twice.
+  const changeHisab = async (fn, words) => {
+    const said = $("k-said"), mine = hisab, was = hisab.due.filter((d) => d.kind === "order").length, buttons = [...$("edit").querySelectorAll("button")];
+    buttons.forEach((b) => { b.disabled = true; });
+    try {
+      const h = await fn();
+      kept.clear(); loadOwing();
+      if (h.due.filter((d) => d.kind === "order").length !== was) api("GET", "/admin/orders?sum").then((r) => { open = r.open; drawOpen(); }).catch(() => {});
+      if (mine === hisab) { hisab = h; drawHisab(words(h)); $("edit").scrollTop = 0; }
+    } catch (e) {
+      if (e.status === 401) { data = null; login(); } else if (mine === hisab) { said.className = "error"; said.textContent = e.message; $("edit").scrollTop = 0; buttons.forEach((b) => { b.disabled = false; }); }
+    }
   };
 
   // ---- customers and udhaar ----
@@ -262,7 +327,7 @@
     $("p-more").hidden = !r.more;
     $("p-rows").innerHTML = people.map((u) => `<li data-id="${u.id}"><div><h2>${esc(u.name)}</h2><p class="size"><a href="tel:+91${u.phone}">${u.phone}</a> · ${u.orders} ${u.orders === 1 ? "order" : "orders"}${u.app ? ` · <b class="ok">Has the app</b>` : ""}</p>${u.address ? `<p class="size">${esc(u.address)}</p>` : ""}</div>
       <div><label class="a-tick"><input type="checkbox" data-u="verified" ${u.verified ? "checked" : ""}>Number checked</label><br><label class="a-tick"><input type="checkbox" data-u="khata" ${u.khata ? "checked" : ""}>Udhaar</label><br><label class="a-tick"><input type="checkbox" data-u="blocked" ${u.blocked ? "checked" : ""}>Blocked</label></div>
-      <div><div class="a-khata" ${u.khata ? "" : "hidden"}><label>Udhaar limit ₹<input type="number" data-u="khata_limit" min="0" step="1" inputmode="numeric" value="${u.khata_limit ?? ""}" placeholder="No limit"></label><p class="size">Not paid on this site: ${rupees(u.owes)}</p>
+      <div><div class="a-khata" ${u.khata ? "" : "hidden"}><label>Udhaar limit ₹<input type="number" data-u="khata_limit" min="0" step="1" inputmode="numeric" value="${u.khata_limit ?? ""}" placeholder="No limit"></label><p class="size">Udhaar to pay: ${rupees(u.owes)}</p>
         <input type="url" data-u="khata_link" value="${esc(u.khata_link)}" placeholder="Khatabook link (optional)" aria-label="Khatabook link for ${esc(u.name)}"></div></div>
       <div class="a-side">${u.app || window.localServer ? "" : `<a class="btn" href="${waTo(u.phone, `Hello ${u.name}, Ganpati Mart now has a free app. Open this link and tap Install: ${location.origin}/`)}" target="_blank" rel="noopener">Send app link</a>`}<button type="button" class="btn" data-a="pin">New PIN</button></div><p class="notice pin" role="status" hidden></p></li>`).join("") || `<li class="sub">${q ? "Nobody matches." : "No customers yet."}</li>`;
   };
@@ -289,7 +354,7 @@
     ${o.pay === "upi" ? (o.status === "cancelled" ? (o.paid ? `<p class="notice">They had paid. Return ${rupees(o.total)} by UPI.</p>` : "") : o.status === "done" ? "" : `<label class="a-tick"><input type="checkbox" data-o="paid" ${o.paid ? "checked" : ""}>Money received in my UPI app</label>`) : ""}
     ${o.pay === "khata" && (o.status !== "cancelled" || o.noted) ? (o.status === "cancelled" ? `<p class="notice">This was written in Khatabook. Remove ${rupees(o.total)} there.</p>` : `<label class="a-tick"><input type="checkbox" data-o="noted" ${o.noted ? "checked" : ""}>Written in Khatabook</label>`) : ""}
     ${o.status === "cancelled" ? "" : `<label class="a-tick paid"><input type="checkbox" data-o="done" ${o.status === "done" ? "checked" : ""}>Paid (delivered and money received)</label>`}
-    ${o.phone || o.status === "new" ? `<div class="a-jobs">${o.phone ? `<a class="btn" href="${waTo(o.phone, updateText(o))}" target="_blank" rel="noopener">Send update</a>` : ""}${o.pay === "khata" && !o.noted && o.status !== "cancelled" ? `<button type="button" class="btn" data-a="khata-copy">Copy for Khatabook</button>` : ""}${/^https:/.test(o.khata_link) ? `<a class="btn" href="${esc(o.khata_link)}" target="_blank" rel="noopener">Open Khatabook</a>` : ""}${o.status === "new" ? `<button type="button" class="btn danger" data-a="cancel-order">Cancel order</button>` : ""}</div>` : ""}</li>`;
+    ${o.phone || o.status === "new" ? `<div class="a-jobs">${o.phone ? `<a class="btn" href="${waTo(o.phone, updateText(o))}" target="_blank" rel="noopener">Send update</a>` : ""}${o.pay === "khata" && !o.noted && o.status !== "cancelled" ? `<button type="button" class="btn" data-a="khata-copy">Copy for Khatabook</button>` : ""}${/^https:/.test(o.khata_link) ? `<a class="btn" href="${esc(o.khata_link)}" target="_blank" rel="noopener">Open Khatabook</a>` : ""}${o.status === "new" && o.phone && o.pay !== "khata" && !o.paid ? `<button type="button" class="btn" data-a="to-khata">Put in udhaar</button>` : ""}${o.status === "new" ? `<button type="button" class="btn danger" data-a="cancel-order">Cancel order</button>` : ""}</div>` : ""}</li>`;
   const openBar = () => data.shop.closed ? `<div class="a-bar shut"><span class="dot"></span><b>Shop is closed. No new orders.</b><button type="button" class="btn main" data-a="open">Open the shop</button></div>`
     : data.resting ? `<div class="a-bar shut"><span class="dot"></span><b>Closed for now. Opens by itself at ${data.times.from}.</b><span class="sub">Change the times in Shop details.</span></div>`
     : `<div class="a-bar"><span class="dot"></span><b>Shop is open${data.times ? ` until ${data.times.to}` : ""}</b><input id="a-closed" maxlength="120" placeholder="Message, like: Opens at 7 am" aria-label="Message to show while closed"><button type="button" class="btn" data-a="shut">Close the shop</button></div>`;
@@ -607,6 +672,22 @@
       drawSound();
     },
     "khata-copy": async (b) => { const o = orders.find((x) => x.no === +b.closest("[data-no]").dataset.no), words = `${o.name} ${o.phone}, ${rupees(o.total)}, order ${o.no}`; message(await copy(words) ? "Copied. Paste it in Khatabook." : words); },
+    till: (b) => { tillLast = !!b.dataset.v; view.querySelectorAll('[data-a="till"]').forEach((x) => x.setAttribute("aria-pressed", x === b)); loadOwing(); },
+    hisab: async (b) => {
+      const h = await run(() => api("GET", "/admin/khata/" + b.dataset.id));
+      if (!h || tab !== "khata") return;
+      hisab = h; drawHisab();
+      const d = $("edit"); d.onclose = () => { hisab = null; }; d.showModal(); d.scrollTop = 0;
+    },
+    "hisab-sent": () => { try { localStorage.setItem("ganpati-hisab", JSON.stringify({ ...sent(), [hisab.id]: Math.floor(Date.now() / 1000) })); } catch {} drawOwing(); },
+    "hisab-undo": (b) => { if (sure(b, "Tap again")) changeHisab(() => api("PUT", "/admin/khata/" + b.dataset.id, {}), () => "Taken back."); },
+    "to-khata": async (b) => {
+      if (!sure(b, "Tap again to put in udhaar")) return;
+      const o = orders.find((x) => x.no === +b.closest("[data-no]").dataset.no);
+      kept.clear();
+      await run(() => api("PUT", "/admin/orders/" + o.no, { khata: true, total: o.total }), `Order ${o.no} is in ${o.name}'s hisab`);
+      refreshOrders();
+    },
     pin: async (b) => {
       const li = b.closest("[data-id]"), u = people.find((x) => x.id === li.dataset.id), out = li.querySelector(".pin");
       if (!sure(b, "Tap again to change PIN")) { out.hidden = false; out.textContent = "Do this only if they messaged you from their own number. Anyone else asking could be trying to see their orders."; return; }
@@ -643,6 +724,7 @@
   on("input", (e) => {
     const t = e.target;
     if (t.id === "p-find") { clearTimeout(typing); typing = setTimeout(() => findPeople(t.value), 300); }
+    if (t.id === "k-find") drawOwing();
     if (t.id === "o-find" && !t.value && seek) { seek = ""; refreshOrders(); }
     if (t.id === "a-find") { find = t.value; clearTimeout(typing); typing = setTimeout(rows, 150); }
     if (t.id === "e-mrp" || t.id === "e-off") { const m = Number($("e-mrp").value); if (m > 0) $("e-price").value = discounted(m, Number($("e-off").value)); }
@@ -695,6 +777,10 @@
     const id = e.target.id;
     if (id === "admin-login") {
       try { await api("POST", "/admin/login", { password: $("a-pass").value }); await window.admin(); } catch (x) { showError(x); }
+    } else if (id === "k-paid" || id === "k-add") {
+      const kind = id.slice(2), amount = $(kind === "add" ? "k-amount" : "k-got").value, entry = { user: hisab.id, key: hisab.key, kind, amount };
+      if (kind === "add") { entry.note = $("k-note").value; entry.day = Date.parse($("k-day").value) / 864e5; }
+      changeHisab(() => api("POST", "/admin/khata", entry), (h) => (kind === "add" ? "Added." : `${rupees(Number(amount))} received.${h.owes > 0 ? ` ${rupees(h.owes)} is left.` : h.due.length ? " Today's order stays in Orders until you tick Paid." : ""}`));
     } else if (id === "new-cat") {
       if (await run(async () => { await api("POST", "/admin/categories", { name: $("c-name").value }); await reload(); }, "Category added. It shows in the store once it has a product.")) screens.categories();
     } else if (id === "shop-form") {

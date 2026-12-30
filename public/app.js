@@ -321,9 +321,9 @@ const orderCard = (o) => `<li class="order"><div class="order-top"><h2>Order ${o
 const placedPage = (o) => `<div class="done"><h1>Order ${o.no} is ${o.edited ? "changed" : "saved"}</h1><p>${o.edited ? "Press send in WhatsApp, so the shop gets the new list." : "Press send in WhatsApp, so the shop starts on it."}${user && !user.verified ? ` <b>Send it from ${user.phone}.</b> The shop packs your order only after it arrives from this number.` : ""}${pickChat()}</p>
   <a class="go" href="${waLink(o)}" target="_blank" rel="noopener">Open WhatsApp</a>${o.pay === "upi" && upi ? `<button type="button" class="go plain" data-act="payNow" data-no="${o.no}">Then pay ${rupees(o.total)} by UPI</button>` : ""}</div>`;
 // The QR code is made on this device. Nothing here can see whether the money arrived: the shop checks its UPI app.
-async function showPay(o) {
+async function showPay(o, what = "Order " + o.no) {
   if (!window.qrcode) await new Promise((ok, no) => document.head.append(Object.assign(document.createElement("script"), { src: "qr.js", onload: ok, onerror: () => no(new Error("Check your internet and try again.")) })));
-  const link = "upi://pay?" + Object.entries({ pa: upi, pn: "Ganpati Mart", am: o.total.toFixed(2), cu: "INR", tn: "Order " + o.no }).map(([k, v]) => `${k}=${encodeURIComponent(v).replace("%40", "@")}`).join("&");
+  const link = "upi://pay?" + Object.entries({ pa: upi, pn: "Ganpati Mart", am: o.total.toFixed(2), cu: "INR", tn: what }).map(([k, v]) => `${k}=${encodeURIComponent(v).replace("%40", "@")}`).join("&");
   const qr = qrcode(0, "M");
   qr.addData(link); qr.make();
   const d = $("pay");
@@ -386,9 +386,20 @@ $("getapp").addEventListener("click", async (e) => {
   if (act === "install" && p) { installer = null; await p.prompt(); $("install")?.remove(); }
 });
 setTimeout(() => { offerApp(); setInterval(offerApp, 10000); }, 5000);
-const accountPage = () => !user ? loginPage() + installPanel() : `<div class="panel"><h1>${esc(user.name)}</h1><p class="sub">+91 ${user.phone}</p>
+// The customer's own udhaar, so both sides see the same numbers.
+const khataPanel = (h) => !(user.khata || h?.due.length || h?.extra > 0) ? "" : `<div class="panel khata"><h2>Your udhaar</h2>${!h ? `<p>It can't be shown right now. Try again later.</p>` : `<p class="total"><span>${h.owes < 0 ? "Advance with the shop" : "Total to pay"}</span><b>${rupees(Math.abs(h.owes))}</b></p>
+  ${h.upi ? `<button type="button" class="go" data-act="pay-khata">Pay by UPI</button>` : ""}
+  ${h.due.length ? `<details><summary>See what is unpaid (${h.due.length})</summary><ul>${h.due.map((d) => `<li><span>${dayOf(d.created)}${d.kind === "order" ? `, order ${d.id}` : ""}<span class="size">${esc(d.note || "Old hisab")}</span></span><b>${rupees(d.amount)}</b></li>`).join("")}</ul>${h.extra > 0 ? `<p class="fee"><span>Already received</span><span>− ${rupees(h.extra)}</span></p>` : ""}</details>` : ""}
+  ${h.paid.length ? `<details><summary>Your payments</summary><ul>${h.paid.map((p) => `<li><span>${dayOf(p.created)}</span><b>${rupees(p.amount)}</b></li>`).join("")}</ul></details>` : ""}`}
+  ${user.khataLink ? `<p class="links"><a href="${esc(user.khataLink)}" target="_blank" rel="noopener">See your Khatabook account</a></p>` : ""}</div>`;
+const dayOf = (t) => new Date(t * 1000).toLocaleDateString("en-IN", { day: "numeric", month: "short", timeZone: "Asia/Kolkata" });
+let myHisab = null;
+const accountPage = async () => {
+  if (!user) return loginPage() + installPanel();
+  myHisab = await api("GET", "/khata").catch((e) => { if (e.status === 401) throw e; return null; });
+  return `<div class="panel"><h1>${esc(user.name)}</h1><p class="sub">+91 ${user.phone}</p>
   <p class="links"><a href="#orders">Your orders</a><button type="button" data-act="logout">Log out</button></p></div>
-  ${user.khata ? `<div class="panel"><h2>Udhaar</h2><p>You can choose Udhaar when you order. The shop keeps your account in Khatabook.</p>${user.khataLink ? `<p class="links"><a href="${esc(user.khataLink)}" target="_blank" rel="noopener">See your Khatabook account</a></p>` : ""}</div>` : ""}
+  ${khataPanel(myHisab)}
   ${installPanel()}
   <form class="panel" id="me"><h2>Your details</h2><label for="m-name">Name</label><input id="m-name" name="name" maxlength="60" autocomplete="name" value="${esc(user.name)}" required>
   <label for="m-address">Delivery address</label><textarea id="m-address" name="address" rows="3" maxlength="300" autocomplete="street-address">${esc(user.address)}</textarea>
@@ -396,6 +407,7 @@ const accountPage = () => !user ? loginPage() + installPanel() : `<div class="pa
   <form class="panel" id="pin"><h2>Change PIN</h2><label for="p-old">Current PIN</label><input id="p-old" name="old" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" title="6 digits" autocomplete="current-password" required>
   <label for="p-new">New PIN</label><input id="p-new" name="pin" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" title="6 digits" autocomplete="new-password" required>
   <p class="error" role="alert"></p><button class="go">Change PIN</button></form><div class="panel">${privacy}</div>`;
+};
 const showUser = () => { $("who").textContent = user ? "Account" : "Log in"; };
 
 // ---- showing pages ----
@@ -411,7 +423,7 @@ async function render() {
   const nav = ["cart", "orders", "account"].includes(page) ? page : "store";
   let html;
   try {
-    html = q ? results(q) : page === "offers" && onOffer().length ? offersPage() : page === "cart" ? cartPage() : page === "orders" ? await ordersPage() : page === "account" ? accountPage() : c ? category(c) : home();
+    html = q ? results(q) : page === "offers" && onOffer().length ? offersPage() : page === "cart" ? cartPage() : page === "orders" ? await ordersPage() : page === "account" ? await accountPage() : c ? category(c) : home();
   } catch (e) {
     if (e.status === 401) { user = null; showUser(); html = needLogin("orders"); } else html = `<div class="empty"><p>${esc(e.message)}</p><button type="button" class="go" data-act="retry">Try again</button></div>`;
   }
@@ -514,6 +526,7 @@ const actions = {
     $("view").querySelector(".orders").insertAdjacentHTML("beforeend", r.orders.map(orderCard).join(""));
     r.more ? (b.disabled = false) : b.remove();
   },
+  "pay-khata": () => { upi = myHisab.upi; return showPay({ total: myHisab.owes }, "Udhaar"); },
   payNow: (b) => showPay(orders.find((x) => x.no === +b.dataset.no)),
   async install() { const p = installer; installer = null; await p.prompt(); render(); },
   async logout() { await api("POST", "/logout", {}); signedOut(); },

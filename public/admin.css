@@ -183,3 +183,14 @@ section+section>.r-title{margin-top:2rem}
 
 .a-part{margin-top:1.75rem;border-top:1px solid var(--line);padding-top:1.25rem}
 .is-admin .toran{display:none}
+.a-owing button{display:flex;justify-content:space-between;align-items:center;gap:1rem;width:100%;padding:.8rem .9rem;background:none;border:0;text-align:left;cursor:pointer}
+.a-owing button:hover{background:var(--ground,#f4f7f4)}
+.a-owing button>span .size,.hisab li .size{display:block}
+.k-sum{font-size:1.25rem;white-space:nowrap}
+.hisab h3{display:flex;justify-content:space-between;margin-top:1rem;font-size:1.05rem;border-bottom:1px solid var(--line);padding-bottom:.25rem}
+.hisab li{display:flex;justify-content:space-between;gap:1rem;padding:.45rem 0}
+.hisab li>span:last-child{white-space:nowrap;text-align:right}
+.k-undo{display:block;margin-left:auto;background:none;border:0;padding:.5rem 0;color:#a3211a;text-decoration:underline;cursor:pointer}
+.k-send{width:100%;margin:.5rem 0}
+.k-line{display:grid;grid-template-columns:1fr auto;gap:.6rem}
+.hisab summary{min-height:2.75rem;padding-top:.6rem;font-weight:700;cursor:pointer;margin-top:.5rem}

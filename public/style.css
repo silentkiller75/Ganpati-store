@@ -206,9 +206,11 @@ main>.notice{margin:0 0 1rem;max-width:none}
 .how dd{font-weight:400;overflow-wrap:anywhere}
 dt{color:var(--soft)}
 dd{font-weight:700}
+.khata li{display:flex;justify-content:space-between;gap:1rem;padding:.4rem 0}
+.khata li .size{display:block}
 .privacy{margin-top:1rem}
 .panel>.privacy:only-child{margin:0}
-.privacy summary{cursor:pointer;min-height:2.75rem;padding-top:.6rem;font-weight:700}
+.khata summary,.privacy summary{cursor:pointer;min-height:2.75rem;padding-top:.6rem;font-weight:700}
 #install{margin-top:2rem}
 
 footer{margin-top:3.5rem}
