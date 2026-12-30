@@ -280,6 +280,8 @@ dialog::backdrop{background:#14251b8c}
 .skeleton .hero~.cats{margin-top:0}
 .skeleton .s-title:has(+.hero){display:none}
 @keyframes pulse{to{opacity:.5}}
+img.wait{background:linear-gradient(100deg,#e9ede7 35%,#f8faf7 50%,#e9ede7 65%) 100% 0/300% 100%;border-radius:.75rem;animation:shine 1.3s linear infinite}
+@keyframes shine{to{background-position:0 0}}
 
 @media (min-width:64.01rem){
   :root{--out:calc(max(0px,(100vw - 100rem)/2) + var(--edge))}
@@ -345,4 +347,4 @@ dialog::backdrop{background:#14251b8c}
 }
 @media (max-width:44rem){@starting-style{#sheet[open],#sheet.is-cart[open]{opacity:1;transform:translateY(100%)}}}
 @media (max-width:22rem){.hero{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr)}.brand-hi{display:none}}
-@media (prefers-reduced-motion:reduce){*,*::before,*::after,::backdrop{transition:none!important}.skeleton i{animation:none}:is(.add,.want,.go,.btn,.chip,.cats a,.dock a,.cartbar,.more):active,.cats a:hover .tile svg{transform:none}.card:hover .pic>*{scale:none}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after,::backdrop{transition:none!important}.skeleton i,img.wait{animation:none}:is(.add,.want,.go,.btn,.chip,.cats a,.dock a,.cartbar,.more):active,.cats a:hover .tile svg{transform:none}.card:hover .pic>*{scale:none}}

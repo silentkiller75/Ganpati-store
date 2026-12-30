@@ -207,7 +207,7 @@ const alike = (p) => {
 };
 const productSheet = (p) => {
   const c = DB.categories.find((x) => x.id === p.cat), facts = [["Pack", esc(p.size)], ["Works out to", rate(p)], ["In the shop", `<span class="${STOCK[p.stock][0]}">${STOCK[p.stock][1]}</span>`]];
-  return `<div class="s-main two" data-card="b-${p.id}" style="--tint:${tint(p)}"><div class="shelf"><div class="pic">${productArt(p)}</div></div><div><h2>${esc(p.name)}</h2><p class="hi" lang="hi">${esc(p.hi)}</p>
+  return `<div class="s-main two" data-card="b-${p.id}" style="--tint:${tint(p)}"><div class="shelf"><div class="pic">${productArt(p, true)}</div></div><div><h2>${esc(p.name)}</h2><p class="hi" lang="hi">${esc(p.hi)}</p>
     <p class="price">${price(p)}${p.mrp > p.price ? ` <span class="off">${rupees(p.mrp - p.price)} off</span>` : ""}</p>
     <dl class="how">${facts.filter((f) => f[1]).map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl></div>
     ${shelf("More like this", alike(p), c ? `<a href="#${c.id}">All ${esc(c.name)}</a>` : "")}</div>
@@ -255,7 +255,6 @@ function fly(from) {
   const to = [$("cartbar"), $("badge")].find((x) => x.getClientRects().length);
   if (calm.matches || !from || !to || sheet.open) return;
   const a = from.getBoundingClientRect(), b = to.getBoundingClientRect(), c = from.cloneNode(true), x = b.left + Math.min(b.width / 2, 60) - a.left - a.width / 2, y = b.top + b.height / 2 - a.top - a.height / 2;
-  c.removeAttribute("loading");
   c.classList.add("fly");
   Object.assign(c.style, { left: a.left + "px", top: a.top + "px", width: a.width + "px", height: a.height + "px" });
   document.body.append(c);

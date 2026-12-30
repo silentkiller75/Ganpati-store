@@ -216,6 +216,17 @@ try {
     const res = await fetch(`${BASE}/img/${id}`);
     assert.equal(res.headers.get("content-type"), "image/jpeg");
     assert.deepEqual([...new Uint8Array(await res.arrayBuffer())], [0xff, 0xd8, 0xff, 1, 2, 3]);
+    // Small copies: only for real pictures, only picture data, and many in one request.
+    const data = "data:image/webp;base64,UklGRg==", put = (to, d) => admin.go("PUT", "/api/admin/thumbs/" + to, { data: d });
+    assert.deepEqual((await admin.go("GET", "/api/admin/thumbs")).missing.sort(), [id, webp.id].sort());
+    assert.equal((await put(id, data)).status, 200);
+    assert.equal((await put("f".repeat(24), data)).status, 404);
+    for (const bad of ["", "data:text/html;base64,UklG", 'data:image/webp;base64,"><b>', "data:image/webp;base64," + "A".repeat(56000)]) assert.equal((await put(id, bad)).status, 400);
+    assert.equal((await b.go("PUT", "/api/admin/thumbs/" + id, { data })).status, 401);
+    const got = await guest.go("GET", `/api/thumbs?ids=${id},${webp.id},x'--`);
+    assert.deepEqual([got[id], webp.id in got], [data, false]);
+    assert.equal((await guest.go("GET", "/api/thumbs")).status, 200);
+    assert.deepEqual((await admin.go("GET", "/api/admin/thumbs")).missing, [webp.id]);
   });
   await test("products and categories: add, move, delete", async () => {
     const { id: cat } = await admin.go("POST", "/api/admin/categories", { name: "Toys" });

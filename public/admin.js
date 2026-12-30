@@ -119,6 +119,7 @@
     download(`ganpati-backup-${today()}.sql`, out, "application/sql");
     await api("PUT", "/admin/backup", {});
   };
+  const spaceWords = () => (space ? `Your products, photos and orders use ${Math.max(1, Math.round(space / 1e6))} MB of the free 500 MB.` : "");
   const backupLast = () => (data.backupAt ? `Last backup: ${new Date(data.backupAt * 1000).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}.` : "No backup yet.");
   // A cell that starts like a formula gets a ' in front, so a customer's text can't run in Excel.
   const cell = (v) => { const s = String(v ?? "").replace(/^(?=[=+\-@\t\r])/, "'"); return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
@@ -173,6 +174,7 @@
     frame();
     check();
     syncAlerts();
+    catchUp().then(() => { if ($("b-space")) $("b-space").textContent = spaceWords(); }).catch(() => {});
   };
 
   const TABS = { orders: "Orders", products: "Products", report: "Sales report", categories: "Categories", shop: "Shop details", customers: "Customers" };
@@ -221,7 +223,7 @@
         <h2 class="a-part">Home page banner</h2><label for="s-banner">Big words</label><input id="s-banner" name="banner" value="${esc(s.banner)}" maxlength="60" placeholder="10% off all atta this week"><p class="hint">Leave this empty and the store shows your biggest discount by itself.</p>
         <label for="s-banner_note">Small line</label><input id="s-banner_note" name="banner_note" value="${esc(s.banner_note)}" maxlength="100" placeholder="Till Sunday">
         <label for="s-banner_to">Its button opens</label><select id="s-banner_to" name="banner_to">${[["", "Nothing, no button"], ["offers", "Everything on offer"], ...data.categories.map((c) => [c.id, c.name])].map(([k, v]) => `<option value="${esc(k)}" ${k === s.banner_to ? "selected" : ""}>${esc(v)}</option>`).join("")}</select><p class="hint">These are only words. To lower the prices too, set the discount in Products.</p><button class="go">Save</button></form>
-        <div class="panel"><h2>Backup</h2><p>One file with all your products, photos, customers and orders. Keep it in Google Drive or on a computer, and don't share it: it holds your customers' details.</p><p class="sub" id="b-last">${backupLast()}</p><button type="button" class="btn main" data-a="backup">Download backup</button></div>`);
+        <div class="panel"><h2>Backup</h2><p>One file with all your products, photos, customers and orders. Keep it in Google Drive or on a computer, and don't share it: it holds your customers' details.</p><p class="sub" id="b-last">${backupLast()}</p><p class="sub" id="b-space">${spaceWords()}</p><button type="button" class="btn main" data-a="backup">Download backup</button></div>`);
     },
     async report() {
       body(`<div id="r-root"><p class="sub">Loading</p></div>`);
@@ -385,21 +387,48 @@
   };
 
   // ---- pictures: shrunk in the browser first, so uploads are quick and pages stay light ----
-  const shrink = async (file) => {
-    const url = URL.createObjectURL(file);
+  // Draws a picture no larger than max on white, and saves it as WebP (some iPhones can only make JPEG).
+  const scaled = (img, max) => {
+    const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height, k = Math.min(1, max / Math.max(w, h)), c = document.createElement("canvas");
+    c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+    const g = c.getContext("2d");
+    g.imageSmoothingQuality = "high";
+    g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+    return c;
+  };
+  const packed = async (c, quality) => {
+    const as = (type) => new Promise((ok) => c.toBlob(ok, type, quality)), webp = await as("image/webp");
+    return webp?.type === "image/webp" ? webp : await as("image/jpeg");
+  };
+  const opened = async (file) => {
+    const url = URL.createObjectURL(file), img = new Image();
     try {
-      const img = new Image();
       img.src = url;
       await img.decode().catch(() => { throw new Error("That file can't be read as a picture. Try a JPG or PNG."); });
-      const k = Math.min(1, 700 / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement("canvas");
-      c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
-      const g = c.getContext("2d");
-      g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
-      const as = (type) => new Promise((ok) => c.toBlob(ok, type, 0.82)), small = await as("image/webp");
-      return small?.type === "image/webp" ? small : await as("image/jpeg"); // some iPhones can't make WebP
+      return scaled(img, 700);
     } finally { URL.revokeObjectURL(url); }
   };
-  const upload = async (file) => (await api("POST", "/admin/image", await shrink(file))).id;
+  // The small copy that the store's pages show.
+  const addSmall = async (id, big) => {
+    const c = scaled(big, 340);
+    for (const quality of [0.75, 0.55, 0.35]) {
+      const blob = await packed(c, quality), data = await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(blob); });
+      if (data.length < 40000 || quality < 0.5) return api("PUT", "/admin/thumbs/" + id, { data });
+    }
+  };
+  const upload = async (file) => {
+    const big = await opened(file), { id } = await api("POST", "/admin/image", await packed(big, 0.8));
+    await addSmall(id, big).catch(() => {}); // the store uses the photo itself until the next visit to admin makes it
+    return id;
+  };
+  // Once per visit: makes the small copies that are missing, and notes how full the database is.
+  let space = 0;
+  const catchUp = async () => {
+    const { missing, size } = await api("GET", "/admin/thumbs");
+    space = size;
+    for (const id of missing) await fetch(imgSrc(id)).then((r) => r.blob()).then(opened).then((big) => addSmall(id, big)).catch(() => {});
+    if (missing.length) space = (await api("GET", "/admin/thumbs")).size;
+  };
 
   const openEdit = (p) => {
     editing = p ? { ...p } : { id: "", cat: inCategory || data.categories[0]?.id, name: "", hi: "", size: "", mrp: "", price: "", stock: null, image: "", art: null };

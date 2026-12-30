@@ -77,10 +77,72 @@ const SHAPES = {
 };
 const draw = ([shape, a, b, t]) => (SHAPES[shape] || SHAPES.box)(a, b || a, t);
 const imgSrc = (id) => (window.localImage ? window.localImage(id) : "/img/" + id);
+
+// ---- photos ----
+// Pages show a small copy of each photo. The ones coming into view are fetched together, 12 in one request (more would make the first ones wait),
+// and kept on the phone, so they aren't fetched again. A photo opened by itself starts small, then turns sharp.
+const small = new Map(), EMPTY = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=="; // small: picture id -> address
+const photo = (id, big) => `<img alt="" ${small.has(id) ? `src="${esc(small.get(id))}"` : `class="wait" src="${EMPTY}" data-photo="${esc(id)}"`}${big ? ` data-big="${esc(id)}"` : ""}>`;
+{
+  const need = new Set(), tries = new Map(), asked = new Set(); // asked: on their way now
+  const GROUP = 12;
+  let timer = 0, shelf;
+  const kept = () => (shelf ??= Promise.resolve().then(() => caches.open("photos-1")).catch(() => null)); // not every browser allows it
+  const waiting = (id) => document.querySelectorAll(`img[data-photo="${CSS.escape(id)}"]`);
+  const show = (id, src) => {
+    small.set(id, src);
+    for (const img of waiting(id)) { img.removeAttribute("data-photo"); img.onload = img.onerror = () => img.classList.remove("wait"); img.src = src; }
+  };
+  const place = (id, data) => {
+    const [head, body] = data.split(","), bytes = Uint8Array.from(atob(body), (c) => c.charCodeAt(0));
+    show(id, URL.createObjectURL(new Blob([bytes], { type: head.slice(5, head.indexOf(";")) })));
+  };
+  const load = async () => {
+    timer = 0;
+    const box = await kept(), ask = [], ids = [...need].filter((id) => !small.has(id) && !asked.has(id));
+    need.clear();
+    // Fill the last request with the next photos on the page: they come along for free.
+    const next = ids.length % GROUP ? [...document.querySelectorAll("img[data-photo]")].map((img) => img.dataset.photo) : [], after = next.indexOf(ids.at(-1));
+    for (const id of next.slice(after + 1)) { if (ids.length % GROUP === 0) break; if (!small.has(id) && !asked.has(id) && !ids.includes(id)) ids.push(id); }
+    ids.forEach((id) => asked.add(id));
+    await Promise.all(ids.map(async (id) => {
+      const had = await box?.match("/photo/" + id).then((r) => r?.text()).catch(() => "");
+      if (had) { place(id, had); asked.delete(id); } else ask.push(id);
+    }));
+    for (let i = 0; i < ask.length; i += GROUP) {
+      const some = ask.slice(i, i + GROUP), done = () => some.forEach((id) => asked.delete(id));
+      api("GET", "/thumbs?ids=" + some.join(",")).finally(done).then((got) => some.forEach((id) => {
+        if (!got[id]) return show(id, imgSrc(id)); // no small copy yet: use the photo itself
+        place(id, got[id]);
+        box?.put("/photo/" + id, new Response(got[id])).catch(() => {});
+      })).catch(() => some.forEach((id) => {
+        const n = (tries.get(id) || 0) + 1;
+        tries.set(id, n);
+        if (n < 4) setTimeout(() => { if (waiting(id).length) want(id); }, 4000 * n);
+        else { tries.delete(id); waiting(id).forEach((img) => img.classList.remove("wait")); }
+      }));
+    }
+  };
+  const want = (id) => { need.add(id); timer ||= setTimeout(load, 40); };
+  const near = new IntersectionObserver((list) => list.forEach((e) => {
+    if (!e.isIntersecting) return;
+    near.unobserve(e.target);
+    if (e.target.dataset.photo) want(e.target.dataset.photo);
+  }), { rootMargin: "500px" });
+  new MutationObserver(() => {
+    document.querySelectorAll("img[data-photo]").forEach((img) => near.observe(img));
+    document.querySelectorAll("img[data-big]").forEach((img) => {
+      const full = new Image();
+      full.src = imgSrc(img.dataset.big);
+      img.removeAttribute("data-big");
+      full.decode().then(() => { img.removeAttribute("data-photo"); img.classList.remove("wait"); img.src = full.src; }).catch(() => {});
+    });
+  }).observe(document.documentElement, { childList: true, subtree: true });
+}
 // A product without a photo or its own drawing gets a plain box with its first word on it.
 const artOf = (p) => p.art || ["box", "#3f6f9f", "#ffffff", (p.name.match(/[\p{L}\p{N}]+/u) || [""])[0].slice(0, 9).toUpperCase()];
-const productArt = (p) => p.image
-  ? `<img src="${esc(imgSrc(p.image))}" alt="" loading="lazy">`
+const productArt = (p, big) => p.image
+  ? photo(p.image, big)
   : `<svg viewBox="-6 0 112 122" aria-hidden="true"><ellipse cx="50" cy="114" rx="42" ry="5" fill="#1b2b3c" opacity=".14"/>${draw(artOf(p))}</svg>`;
 
 // Up to five products grouped like a shop display: two behind, three in front.
@@ -99,7 +161,7 @@ const toran = () => {
   return `<svg class="toran" aria-hidden="true"><defs><pattern id="toran" width="120" height="46" patternUnits="userSpaceOnUse"><path d="${leaf}" transform="translate(0 7) scale(1.25)" fill="#0a7a45"/><path d="${leaf}" transform="translate(120 7) scale(1.25)" fill="#0a7a45"/>${leaves.join("")}${flowers.join("")}</pattern></defs><rect width="100%" height="46" fill="url(#toran)"/></svg>`;
 };
 const categoryArt = (c, products) => {
-  if (c.image) return `<img src="${esc(imgSrc(c.image))}" alt="" loading="lazy">`;
+  if (c.image) return photo(c.image);
   if (!products.length) return "";
   return `<svg viewBox="8 10 194 178" aria-hidden="true"><ellipse cx="105" cy="168" rx="90" ry="8" fill="#1b2b3c" opacity=".12"/>${
     SPOTS[Math.min(products.length, 5)].map(([x, y, s, i]) => `<g transform="translate(${x} ${y}) scale(${s})">${draw(artOf(products[i]))}</g>`).join("")}</svg>`;

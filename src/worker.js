@@ -45,6 +45,7 @@ const UPGRADES = [
   `ALTER TABLE users ADD COLUMN app INTEGER NOT NULL DEFAULT 0`, // 1 = has opened the installed app while logged in
   `CREATE INDEX IF NOT EXISTS orders_open ON orders (no) WHERE status NOT IN ('done', 'cancelled')`,
   `ALTER TABLE orders ADD COLUMN fee REAL NOT NULL DEFAULT 0`, // the delivery charge, already part of total
+  `CREATE TABLE IF NOT EXISTS thumbs (id TEXT PRIMARY KEY, data TEXT NOT NULL)`, // the small copy of each picture, as a data: address
 ];
 // Counts the changes, so adding one above is enough for every existing database to get it.
 const SCHEMA = "u" + UPGRADES.length;
@@ -302,8 +303,15 @@ async function readOrder(env, u, body, held = new Map(), no = 0) {
 const routes = {
   "GET /api/shop": async ({ env, ctx }) => {
     const d = await catalogue(env.DB), day = today();
-    if (ctx && d.shop.best_day !== String(day) && bestFor !== day) { bestFor = day; ctx.waitUntil(findBest(env.DB)); }
+    if (ctx && d.shop.best_day !== String(day) && bestFor !== day) { bestFor = day; ctx.waitUntil(findBest(env.DB)); ctx.waitUntil(tidyImages(env.DB)); }
     return reply(forShoppers(d));
+  },
+  // The small pictures, many in one request, so that a page full of products costs one request and not one each.
+  // The database puts the answer together, which keeps the work here tiny.
+  "GET /api/thumbs": async ({ env, url }) => {
+    const ids = (url.searchParams.get("ids") || "").split(",").filter((x) => PICTURE.test(x)).slice(0, 24);
+    const r = await env.DB.prepare(`SELECT json_group_object(id, data) AS all_of_them FROM thumbs WHERE id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(ids)).first();
+    return new Response(r.all_of_them, { headers: { "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
   },
   "GET /api/me": async ({ req, env }) => {
     const u = await userOf(req, env);
@@ -447,7 +455,7 @@ const routes = {
   "GET /api/admin/backup": async ({ env, url }) => {
     const table = url.searchParams.get("table");
     if (!table) {
-      const names = JSON.stringify([...BACKUP, "images", "sessions", "attempts", "pushes"]);
+      const names = JSON.stringify([...BACKUP, "images", "thumbs", "sessions", "attempts", "pushes"]);
       const [make, images] = await env.DB.batch([
         env.DB.prepare(`SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL AND tbl_name IN (SELECT value FROM json_each(?)) ORDER BY type DESC, name`).bind(names),
         env.DB.prepare(`SELECT id FROM images ORDER BY id`)]);
@@ -460,6 +468,19 @@ const routes = {
   },
   "PUT /api/admin/backup": async ({ env }) => {
     await env.DB.prepare(`INSERT INTO shop (key, value) VALUES ('backup_at', ?1) ON CONFLICT (key) DO UPDATE SET value = ?1`).bind(String(now())).run();
+    return reply({ ok: true });
+  },
+  // ---- small pictures ----
+  // Which pictures have no small copy yet (from an older version or a restored backup), and how full the database is.
+  "GET /api/admin/thumbs": async ({ env }) => {
+    const r = await env.DB.prepare(`SELECT id FROM images WHERE id NOT IN (SELECT id FROM thumbs)`).all();
+    return reply({ missing: r.results.map((i) => i.id), size: r.meta?.size_after || 0 });
+  },
+  "PUT /api/admin/thumbs/:id": async ({ env, body, id }) => {
+    const data = String(body.data || "");
+    if (data.length > 56000 || !/^data:image\/(webp|jpeg);base64,[A-Za-z0-9+/]+=*$/.test(data)) throw new Fail(400, "That small picture can't be used.");
+    const r = await env.DB.prepare(`INSERT INTO thumbs (id, data) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM images WHERE id = ?1) ON CONFLICT (id) DO UPDATE SET data = ?2`).bind(id, data).run();
+    if (!r.meta.changes) throw new Fail(404, "That picture is gone.");
     return reply({ ok: true });
   },
   // ---- order alerts ----
@@ -490,12 +511,10 @@ const routes = {
       // Stock changes only when it was sent, so editing a price can't undo what orders have taken.
       .bind(p.cat, p.name, p.hi, p.size, p.mrp, p.price, "stock" in body ? 1 : 0, p.stock, p.image, body.checked ? 1 : 0, id).run();
     if (!r.meta.changes) throw new Fail(404, "That product no longer exists.");
-    await tidyImages(env.DB);
     return reply({ ok: true });
   },
   "DELETE /api/admin/products/:id": async ({ env, id }) => {
     await env.DB.prepare(`DELETE FROM products WHERE id = ?`).bind(id).run();
-    await tidyImages(env.DB);
     return reply({ ok: true });
   },
   "POST /api/admin/bulk": async ({ env, body }) => {
@@ -521,13 +540,11 @@ const routes = {
   },
   "PUT /api/admin/categories/:id": async ({ env, body, id }) => {
     await env.DB.prepare(`UPDATE categories SET name = ?, image = ? WHERE id = ?`).bind(text(body.name, 60, "Name", true), imageRef(body.image), id).run();
-    await tidyImages(env.DB);
     return reply({ ok: true });
   },
   "DELETE /api/admin/categories/:id": async ({ env, id }) => {
     const r = await env.DB.prepare(`DELETE FROM categories WHERE id = ?1 AND NOT EXISTS (SELECT 1 FROM products WHERE cat = ?1)`).bind(id).run();
     if (!r.meta.changes) throw new Fail(409, "Move or delete this category's products first.");
-    await tidyImages(env.DB);
     return reply({ ok: true });
   },
   "PUT /api/admin/shop": async ({ env, body }) => {
@@ -724,11 +741,14 @@ async function alertOwner(env, origin, only = "") {
 async function needCategory(db, id) {
   if (!(await db.prepare(`SELECT 1 FROM categories WHERE id = ?`).bind(id).first())) throw new Fail(400, "Choose a category.");
 }
-const tidyImages = (db) => db.prepare(`DELETE FROM images WHERE id NOT IN (SELECT image FROM products UNION SELECT image FROM categories) AND id < ?`)
-  .bind(imageStamp(now() - DAY)).run();
+// Clears pictures that nothing uses. It reads every product, so it runs once a day and not on each save.
+const tidyImages = (db) => db.batch([
+  db.prepare(`DELETE FROM images WHERE id NOT IN (SELECT image FROM products UNION SELECT image FROM categories) AND id < ?`).bind(imageStamp(now() - DAY)),
+  db.prepare(`DELETE FROM thumbs WHERE id NOT IN (SELECT id FROM images)`)]).catch(() => {});
 // Picture ids start with their upload time, so unused ones can be cleared after a day.
 const imageStamp = (t) => t.toString(16).padStart(8, "0");
 
+const PICTURE = /^[0-9a-f]{24}$/;
 const pictureType = (b) => {
   const at = (i, s) => [...s].every((c, k) => b[i + k] === c.charCodeAt(0));
   return b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff ? "image/jpeg" : at(0, "RIFF") && at(8, "WEBP") ? "image/webp" : "";
@@ -742,7 +762,7 @@ async function upload(req, env) {
   return reply({ id });
 }
 async function picture(id, env) {
-  const row = /^[0-9a-f]{24}$/.test(id) && await env.DB.prepare(`SELECT data FROM images WHERE id = ?`).bind(id).first();
+  const row = PICTURE.test(id) && await env.DB.prepare(`SELECT data FROM images WHERE id = ?`).bind(id).first();
   if (!row) return new Response("Not found", { status: 404 });
   const data = new Uint8Array(row.data);
   return new Response(data, { headers: { "content-type": pictureType(data) || "image/jpeg", "cache-control": "public, max-age=31536000, immutable", "x-content-type-options": "nosniff" } });
