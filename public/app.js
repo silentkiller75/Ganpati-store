@@ -142,7 +142,7 @@ const hero = () => {
   return `<section class="hero"><div><h1>${words}</h1><p>${banner && small ? esc(small) : `${banner || offers.length ? "" : "Groceries, snacks and everyday needs. "}We deliver, or you collect.`}</p>${button}</div>
     <div class="hero-pic">${photos.length > (top.length ? 0 : 2) || !drawn.length ? `<div class="fan">${photos.map(productArt).join("")}</div>` : categoryArt({}, drawn)}</div></section>${toran()}`;
 };
-const home = () => `${hero()}${notices("store")}${shelf("Top picks", atTop())}${shelf("Buy again", known(user?.again))}${shelf("Best sellers", known(DB.shop.best).length > 3 ? known(DB.shop.best) : [])}
+const home = () => `${hero()}${notices("store")}${shelf("Buy again", known(user?.again))}${shelf("Best sellers", known(DB.shop.best).length > 3 ? known(DB.shop.best) : [])}
   <h2>Shop by category</h2><ul class="cats">${DB.categories.filter((c) => inCat(c.id).length).map((c) =>
   `<li><a href="#${c.id}"><span class="tile" style="--tint:${esc(c.tint)}">${categoryArt(c, oneEach(inCat(c.id)))}</span>${esc(c.name)}</a></li>`).join("")}</ul>
   ${shelf("On offer", onOffer(), `<a href="#offers">See all</a>`)}${installPanel()}`;

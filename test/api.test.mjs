@@ -439,14 +439,16 @@ try {
   });
   await test("delivery points: a short one is accepted only while it is on the shop's list", async () => {
     const shop = (await admin.go("GET", "/api/admin/all")).shop, set = (points) => admin.go("PUT", "/api/admin/shop", { ...shop, points });
-    const order = async (address) => (await b.go("POST", "/api/orders", { items: [{ id: P[14].id, qty: 1 }], deliver: true, address }));
+    const c = new Browser(); // Bala is close to the 20 orders an hour that one customer may send
+    assert.equal((await c.go("POST", "/api/login", { phone: "9000000001", pin: "273916" })).status, 200);
+    const order = async (address) => (await c.go("POST", "/api/orders", { items: [{ id: P[14].id, qty: 1 }], deliver: true, address }));
     assert.equal((await order("Gate 2")).status, 400);
     assert.equal((await set(Array.from({ length: 13 }, (_, i) => "Gate " + i).join("\n"))).status, 400);
     assert.equal((await set("x".repeat(61))).status, 400);
     assert.equal((await set(" Gate 2 \r\n\nBoys hostel <A>\nGate 2")).status, 200);
     assert.deepEqual((await guest.go("GET", "/api/shop")).shop.points, ["Gate 2", "Boys hostel <A>"]);
     assert.equal((await order("Gate 2")).order.address, "Gate 2");
-    assert.equal((await b.go("PUT", "/api/me", { name: "Bala", address: "Gate 2" })).user.address, "Gate 2");
+    assert.equal((await c.go("PUT", "/api/me", { name: "Chitra", address: "Gate 2" })).user.address, "Gate 2");
     assert.equal((await order("Gate 3")).status, 400);
     assert.equal((await order("")).status, 400);
     assert.equal((await order("12 Temple Road, Pune")).status, 200);

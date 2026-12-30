@@ -64,7 +64,7 @@ Needs Node 22. Copy `.dev.vars.example` to `.dev.vars`, then `npm install` and `
 - `npm test` checks the server on a throwaway database. GitHub also runs it on every push (`.github/workflows/test.yml`); a failed run does not stop a release
 - The Sales report is made with React, in `src/report.jsx`. After changing it, run `npm run build`, which writes `public/report.js`. Only admin loads that file, so the store stays quick on phones.
 - The store offers its app 5 seconds after someone opens it, again after 3 days, then once a week. It stops once the app is installed. See `offerApp` in `public/app.js`.
-- **Top of the home page:** turn on **Show at the top** next to a product in admin, up to 12. They fill the picture area and a **Top picks** row, in the order you turn them on; ones out of stock wait until they are back. With none chosen, the store uses everything on discount, biggest saving first.
+- **Top of the home page:** turn on **Show at the top** next to a product in admin, up to 12. They fill the picture area in the order you turn them on: the first 3 with a photo, or up to 5 drawings if none has one. Ones out of stock wait until they are back. With none chosen, the store uses everything on discount, biggest saving first.
 - **Home page banner:** in admin, under Shop details. Left empty, the store writes the biggest discount by itself.
 - **Best sellers** on the home page come from the last 30 days of orders and are worked out once a day.
 - `npm run demo` builds `demo/out`, a practice copy that runs entirely in the browser
