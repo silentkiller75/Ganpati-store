@@ -123,6 +123,13 @@ async function limit(db, key, max, seconds) {
   if (row.n > max) throw new Fail(429, `Too many tries. Wait ${Math.max(1, Math.ceil((row.until - t) / 60))} minutes and try again.`);
 }
 
+// One home has a huge number of IPv6 addresses that share their first half, so only that half is counted.
+const lineOf = (ip) => {
+  if (!ip.includes(":")) return ip;
+  const [a, b] = ip.split("::").map((x) => (x ? x.split(":") : []));
+  return (b ? [...a, ...Array(Math.max(0, 8 - a.length - b.length)).fill("0"), ...b] : a).slice(0, 4).map((x) => parseInt(x, 16).toString(16)).join(":");
+};
+
 // ---- sessions ----
 // The browser holds a random token in a cookie that scripts can't read. The database keeps only its hash.
 const COOKIE = { user: "__Host-gs", admin: "__Host-gsa" };
@@ -246,8 +253,10 @@ const OWES = `(SELECT COALESCE(SUM(total), 0) FROM orders WHERE user_id = ?2 AND
 const mayOrder = (total, pay) => `EXISTS (SELECT 1 FROM users m WHERE m.id = ?2 AND m.blocked = 0
   AND (m.verified = 1 OR NOT EXISTS (SELECT 1 FROM orders WHERE user_id = ?2 AND ${OPEN}))
   AND (${pay} <> 'khata' OR (m.khata = 1 AND (m.khata_limit IS NULL OR ${total} + ${OWES} <= m.khata_limit))))`;
-const putBack = (db, also = "") => db.prepare(`UPDATE products SET stock = stock + (SELECT SUM(json_extract(i.value,'$.qty')) FROM orders o, json_each(o.items) i WHERE o.no = ?1 AND json_extract(i.value,'$.id') = products.id)
-  WHERE stock IS NOT NULL AND id IN (SELECT json_extract(i.value,'$.id') FROM orders o, json_each(o.items) i WHERE o.no = ?1 AND o.status = ?2 ${also})`);
+// Items ordered while their stock wasn't counted took nothing off the shelf. Orders from before this was noted count as taken.
+const TAKEN = `COALESCE(json_extract(i.value,'$.counted'), 1) = 1`;
+const putBack = (db, also = "") => db.prepare(`UPDATE products SET stock = stock + (SELECT SUM(json_extract(i.value,'$.qty')) FROM orders o, json_each(o.items) i WHERE o.no = ?1 AND json_extract(i.value,'$.id') = products.id AND ${TAKEN})
+  WHERE stock IS NOT NULL AND id IN (SELECT json_extract(i.value,'$.id') FROM orders o, json_each(o.items) i WHERE o.no = ?1 AND ${TAKEN} AND o.status = ?2 ${also})`);
 async function saveOrder(env, statements) {
   try { return await env.DB.batch(statements); } catch (e) {
     if (/CHECK/i.test(e.message)) throw new Fail(409, "Something in your cart just sold out. Reload the page and try again.");
@@ -270,12 +279,14 @@ async function readOrder(env, u, body, held = new Map(), no = 0) {
   if (!["cod", "upi", "khata"].includes(pay)) throw new Fail(400, "Choose how you will pay.");
   if (pay === "upi" && !shop.upi) throw new Fail(400, "Paying in advance isn't available right now.");
   if (pay === "khata" && !u.khata) throw new Fail(403, "Udhaar isn't switched on for your account. Please ask the shop.");
-  const items = products.filter((p) => want.has(p.id)).map((p) => ({ id: p.id, name: p.name, size: p.size, price: p.price, qty: want.get(p.id) }));
+  const items = products.filter((p) => want.has(p.id)).map((p) => ({ id: p.id, name: p.name, size: p.size, price: p.price, qty: want.get(p.id), counted: p.stock !== null }));
   if (items.length !== want.size) throw new Fail(409, "Some items are no longer sold. Reload the page and check your cart.");
   if (!items.length && !note) throw new Fail(400, "Your cart is empty.");
   const left = (p) => p.stock + (held.get(p.id) || 0), short = products.filter((p) => p.stock !== null && want.get(p.id) > left(p));
   if (short.length) throw new Fail(409, `Not enough left: ${short.map((p) => `${p.name} (${left(p)})`).join(", ")}.`);
   const total = Math.round(items.reduce((s, i) => s + i.price * i.qty, 0) * 100) / 100;
+  // The customer agreed to the total on their screen, so a new price is shown to them first.
+  if (typeof body.seen === "number" && body.seen !== total) throw new Fail(409, "Prices have changed. Check the new total, then try again.");
   if (pay === "khata" && u.khata_limit !== null) {
     const { n } = await env.DB.prepare(`SELECT COALESCE(SUM(total), 0) AS n FROM orders WHERE user_id = ? AND pay = 'khata' AND ${OPEN} AND no <> ?`).bind(u.id, no).first();
     if (n + total > u.khata_limit) throw new Fail(409, `This is more than your udhaar limit. You have ₹${Math.max(0, Math.floor(u.khata_limit - n))} left. Remove something, or pay another way.`);
@@ -299,7 +310,7 @@ const routes = {
     needSecrets(env);
     const name = text(body.name, 60, "Name", true), phone = phoneOf(body.phone), pin = pinOf(body.pin);
     if (weakPin(pin)) throw new Fail(400, "That PIN is too easy to guess. Choose another.");
-    await limit(env.DB, "signup:" + ip, 10, 3600);
+    await limit(env.DB, "signup:" + ip, 30, 3600);
     const id = random(12), salt = random(16);
     const r = await env.DB.prepare(`INSERT OR IGNORE INTO users (id, phone, name, salt, pin, created) VALUES (?, ?, ?, ?, ?, ?)`)
       .bind(id, phone, name, salt, await hmac(env.APP_SECRET, salt + pin), now()).run();
@@ -392,15 +403,17 @@ const routes = {
     const old = await env.DB.prepare(`SELECT items, status, paid, noted, created FROM orders WHERE no = ? AND user_id = ?`).bind(no, u.id).first();
     if (!old) throw new Fail(404, "Order not found.");
     await limit(env.DB, "edit:" + u.id, 30, 3600);
-    const was = JSON.parse(old.items), o = await readOrder(env, u, body, new Map(was.map((i) => [i.id, i.qty])), no);
+    const was = JSON.parse(old.items), o = await readOrder(env, u, body, new Map(was.filter((i) => i.counted !== false).map((i) => [i.id, i.qty])), no);
     if (!editFor(old, o.shop)) throw new Fail(409, "This order can't be changed any more. Please message the shop.");
     if (was.length && !o.items.length) throw new Fail(400, "Keep at least one item. To cancel the order, message the shop.");
-    const edited = now(), still = `o.status = 'new' AND o.paid = 0 AND o.noted = 0`;
+    // ?1 to ?5 are the same in all three: the order, "new", the customer, the new total and how they pay.
+    const edited = now(), still = `o.status = 'new' AND o.paid = 0 AND o.noted = 0 AND (?5 <> 'khata' OR EXISTS (SELECT 1 FROM users m WHERE m.id = ?3 AND m.khata = 1 AND (m.khata_limit IS NULL
+      OR ?4 + (SELECT COALESCE(SUM(total), 0) FROM orders WHERE user_id = ?3 AND pay = 'khata' AND ${OPEN} AND no <> ?1) <= m.khata_limit)))`, same5 = [no, "new", u.id, o.total, o.pay];
     // One transaction: the old items go back on the shelf and the new ones come off, or nothing changes.
     const res = await saveOrder(env, [
-      putBack(env.DB, `AND ${still}`).bind(no, "new"),
-      env.DB.prepare(`${TAKE} AND EXISTS (SELECT 1 FROM orders o WHERE o.no = ?2 AND ${still})`).bind(o.json, no),
-      env.DB.prepare(`UPDATE orders AS o SET items = ?, total = ?, note = ?, address = ?, pay = ?, edited = ? WHERE no = ? AND ${still}`).bind(o.json, o.total, o.note, o.address, o.pay, edited, no),
+      putBack(env.DB, `AND ${still}`).bind(...same5),
+      env.DB.prepare(`${TAKE.replaceAll("?1", "?6")} AND EXISTS (SELECT 1 FROM orders o WHERE o.no = ?1 AND ?2 = 'new' AND ${still})`).bind(...same5, o.json),
+      env.DB.prepare(`UPDATE orders AS o SET items = ?6, total = ?4, note = ?7, address = ?8, pay = ?5, edited = ?9 WHERE no = ?1 AND status = ?2 AND ${still}`).bind(...same5, o.json, o.note, o.address, edited),
     ]);
     if (!res[2].meta.changes) throw new Fail(409, "This order can't be changed any more. Please message the shop.");
     const order = { no, items: o.items, total: o.total, note: o.note, status: "new", address: o.address, pay: o.pay, paid: 0, noted: 0, edited, created: old.created };
@@ -578,9 +591,9 @@ const routes = {
   },
   "GET /api/admin/customers": async ({ env, url }) => {
     const q = (url.searchParams.get("q") || "").trim().slice(0, 60);
-    const r = await env.DB.prepare(`SELECT id, name, phone, address, khata, khata_link, khata_limit, verified, blocked, app, (SELECT COUNT(*) FROM orders WHERE user_id = users.id) AS orders,
-      (SELECT COALESCE(SUM(total), 0) FROM orders WHERE user_id = users.id AND pay = 'khata' AND ${OPEN}) AS owes FROM users
-      WHERE ?1 = '' OR instr(lower(name), lower(?1)) OR instr(phone, ?1) ORDER BY created DESC, id LIMIT 51 OFFSET ?2`).bind(q, Math.max(0, parseInt(url.searchParams.get("skip"), 10) || 0)).all();
+    const r = await env.DB.prepare(`SELECT id, name, phone, address, khata, khata_link, khata_limit, verified, blocked, app, (SELECT COUNT(*) FROM orders WHERE user_id = u.id) AS orders,
+      (SELECT COALESCE(SUM(total), 0) FROM orders WHERE user_id = u.id AND pay = 'khata' AND ${OPEN}) AS owes FROM
+      (SELECT * FROM users WHERE ?1 = '' OR instr(lower(name), lower(?1)) OR instr(phone, ?1) ORDER BY created DESC, id LIMIT 51 OFFSET ?2) u ORDER BY created DESC, id`).bind(q, Math.max(0, parseInt(url.searchParams.get("skip"), 10) || 0)).all();
     return reply({ customers: r.results.slice(0, 50), more: r.results.length > 50 });
   },
   "PUT /api/admin/customers/:id": async ({ env, body, id }) => {
@@ -603,7 +616,10 @@ const routes = {
     const where = [], given = [], add = (sql, ...v) => { where.push(sql); given.push(...v); };
     // A short number is an order number, a longer one is part of a phone number, and anything else is a name.
     if (/^\d{1,6}$/.test(q)) add("o.no = ?", Number(q));
-    else if (/^[\d\s+-]+$/.test(q)) add("instr(o.phone, ?)", q.replace(/\D/g, "").replace(/^(0|91)(?=\d{10}$)/, ""));
+    else if (/^[\d\s+-]+$/.test(q)) {
+      const d = q.replace(/\D/g, "").replace(/^(0|91)(?=\d{10}$)/, "");
+      d.length === 10 ? add("o.user_id = (SELECT id FROM users WHERE phone = ?)", d) : add("instr(o.phone, ?)", d);
+    }
     else if (q) add("instr(lower(o.name), lower(?))", q);
     if (day("from")) { const t = day("from") * DAY - IST; add("o.no >= (SELECT no FROM orders WHERE created >= ? ORDER BY created LIMIT 1) - 50 AND +o.created >= ?", t, t); }
     if (day("to")) { const t = day("to") * DAY - IST; add("o.no <= (SELECT no FROM orders WHERE created < ? ORDER BY created DESC LIMIT 1) + 50 AND +o.created < ?", t, t); }
@@ -625,17 +641,20 @@ const routes = {
       if (!r.meta.changes) throw new Fail(404, "That customer no longer has an account.");
       return reply({ ok: true });
     }
+    // The total on the owner's screen. If the customer has just changed the order, the owner must look again.
+    const saw = typeof body.total === "number" ? body.total : null, changed = new Fail(409, "This order was just changed. Look at it again.");
     for (const k of ["paid", "noted"]) if (k in body) {
-      const r = await env.DB.prepare(`UPDATE orders SET ${k} = ? WHERE no = ?`).bind(body[k] ? 1 : 0, no).run();
-      if (!r.meta.changes) throw new Fail(404, "Order not found.");
+      const r = await env.DB.prepare(`UPDATE orders SET ${k} = ?1 WHERE no = ?2 AND (?3 IS NULL OR total = ?3)`).bind(body[k] ? 1 : 0, no, saw).run();
+      if (!r.meta.changes) throw changed;
       return reply({ ok: true });
     }
     if (!STATUSES.includes(body.status)) throw new Fail(400, "Unknown status.");
     const o = await env.DB.prepare(`SELECT status FROM orders WHERE no = ?`).bind(no).first();
     if (!o) throw new Fail(404, "Order not found.");
     if (o.status === "cancelled") throw new Fail(409, "This order was cancelled.");
-    const set = env.DB.prepare(`UPDATE orders SET status = ? WHERE no = ? AND status = ?`).bind(body.status, no, o.status);
-    await env.DB.batch(body.status === "cancelled" ? [putBack(env.DB).bind(no, o.status), set] : [set]);
+    const set = env.DB.prepare(`UPDATE orders SET status = ?1 WHERE no = ?2 AND status = ?3 AND (?4 IS NULL OR total = ?4)`).bind(body.status, no, o.status, body.status === "done" ? saw : null);
+    const r = await env.DB.batch(body.status === "cancelled" ? [putBack(env.DB).bind(no, o.status), set] : [set]);
+    if (body.status === "done" && !r[0].meta.changes) throw changed;
     return reply({ ok: true });
   },
   // For a customer who forgot their PIN. The owner checks it is really them (they message
@@ -646,7 +665,7 @@ const routes = {
     do pin = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1000000).padStart(6, "0"); while (weakPin(pin));
     const u = await env.DB.prepare(`UPDATE users SET salt = ?, pin = ? WHERE phone = ? RETURNING id, name`).bind(salt, await hmac(env.APP_SECRET, salt + pin), phone).first();
     if (!u) throw new Fail(404, "No account has this number.");
-    await env.DB.batch([env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?`).bind(u.id), env.DB.prepare(`DELETE FROM attempts WHERE key = ?`).bind("login:" + phone)]);
+    await env.DB.batch([env.DB.prepare(`DELETE FROM sessions WHERE user_id = ?`).bind(u.id), env.DB.prepare(`DELETE FROM attempts WHERE key = ?1 OR key LIKE ?1 || ':%'`).bind("login:" + phone)]);
     return reply({ name: u.name, pin });
   },
 };
@@ -755,7 +774,7 @@ async function handle(req, env, log, ctx) {
     if (raw.length > 60000) throw new Fail(413, "Too much data.");
     try { body = JSON.parse(raw || "{}") || {}; } catch { throw new Fail(400, "Bad request."); }
   }
-  const res = await route({ req, env, url, body, id, ctx, ip: req.headers.get("cf-connecting-ip") || "local" });
+  const res = await route({ req, env, url, body, id, ctx, ip: lineOf(req.headers.get("cf-connecting-ip") || "local") });
   if (path.startsWith("/api/admin/") && method !== "GET") cached.at = 0;
   return res;
 }

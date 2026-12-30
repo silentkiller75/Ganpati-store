@@ -48,7 +48,7 @@ Later pushes to the branch you connected go live by themselves. They never overw
   Customers' PINs work again only with the same `APP_SECRET`.
 - **Undo a database mistake**: Cloudflare keeps the last 7 days on the free plan. `npx wrangler d1 time-travel restore DB --timestamp=UNIX_TIME` puts the whole database back to that minute, so anything saved after it is lost.
 - **Undo a bad release**: in Cloudflare open the project, then **Deployments**, and roll back to the version before. The database is not changed by this.
-- **Logs**: each request writes one line with its kind, result and time taken (`ms`). Names, numbers and searches are never written.
+- **Logs**: each request writes one line with its kind, result and time taken (`ms`). That line never holds names, numbers or searches. Cloudflare's traces may record the full address of a request, including the owner's searches.
 
 ## For developers
 

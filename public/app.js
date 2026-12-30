@@ -1,7 +1,7 @@
 const $ = (id) => document.getElementById(id);
 const KEY = "ganpati-cart-2";
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
-let DB = { shop: {}, categories: [], products: [] }, byId = new Map(), user = null, justPlaced = null, afterLogin = "", upi = "", orders = [], cartNews = "", editing = null, moreOrders = false, sent = null, query = "";
+let DB = { shop: {}, categories: [], products: [] }, byId = new Map(), user = null, justPlaced = null, afterLogin = "", upi = "", orders = [], cartNews = "", editing = null, moreOrders = false, sent = null, query = "", who = "";
 
 // Every request to our server goes through here. Errors come back as readable messages.
 async function api(method, path, body) {
@@ -24,9 +24,10 @@ const inCat = (id) => DB.products.filter((p) => p.cat === id);
 let cart = new Map(), wanted = new Set(), note = "", deliver = true, address = "", pay = "cod";
 try {
   const s = JSON.parse(localStorage.getItem(KEY)) || {};
-  cart = new Map(s.cart || []); wanted = new Set(s.wanted || []); note = s.note || ""; deliver = s.deliver !== false; address = s.address || ""; pay = s.pay || "cod"; editing = s.editing || null;
+  cart = new Map(s.cart || []); wanted = new Set(s.wanted || []); note = s.note || ""; deliver = s.deliver !== false; address = s.address || ""; pay = s.pay || "cod"; editing = s.editing || null; who = s.who || "";
+  if (s.sent?.at > Date.now() - 3600000) sent = s.sent;
 } catch {}
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ cart: [...cart], wanted: [...wanted], note, deliver, address, pay, editing })); } catch {} };
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ cart: [...cart], wanted: [...wanted], note, deliver, address, pay, editing, sent, who })); } catch {} };
 // editing: the order being changed. The cart shows it meanwhile, and was keeps the customer's own cart.
 function stopEdit() {
   const s = editing.was;
@@ -454,8 +455,9 @@ const actions = {
       const body = { items: [...cart].map(([id, qty]) => ({ id, qty })), note: fullNote(), deliver, address, pay: payChoices().includes(pay) ? pay : "cod" };
       // The same cart keeps the same key until it is saved, so trying again can never order twice.
       const same = JSON.stringify(body);
-      if (sent?.same !== same) sent = { same, key: crypto.randomUUID() };
-      const { order } = await api(editing ? "PUT" : "POST", "/orders" + (editing ? "/" + editing.no : ""), { ...body, key: sent.key });
+      if (sent?.same !== same || sent.at < Date.now() - 3600000) sent = { same, key: crypto.randomUUID(), at: Date.now() };
+      save(); // kept, so that it holds even if the page is reloaded
+      const { order } = await api(editing ? "PUT" : "POST", "/orders" + (editing ? "/" + editing.no : ""), { ...body, key: sent.key, seen: Math.round(total() * 100) / 100 });
       sent = null;
       justPlaced = order;
       if (order.address) user.address = order.address;
@@ -504,9 +506,15 @@ const actions = {
   async install() { const p = installer; installer = null; await p.prompt(); render(); },
   async logout() { await api("POST", "/logout", {}); signedOut(); },
 };
-function signedOut() { user = null; editing = null; justPlaced = null; sent = null; mode = "login"; deliver = true; address = ""; pay = "cod"; upi = ""; orders = []; emptyCart(); keepFinds([]); showUser(); goTo("store"); }
+function signedOut() { user = null; editing = null; justPlaced = null; sent = null; who = ""; mode = "login"; deliver = true; address = ""; pay = "cod"; upi = ""; orders = []; emptyCart(); keepFinds([]); showUser(); goTo("store"); }
 const markApp = () => { if (installed() && user && !user.app) api("POST", "/app", {}).then(() => { if (user) user.app = true; }).catch(() => {}); };
-const useAddress = () => { if (!address && user?.address) { address = user.address; save(); } };
+// On a shared phone, the next person must not get the last person's address, note or half-changed order.
+const useAddress = () => {
+  if (!user) return;
+  if (who && who !== user.phone) { if (editing) stopEdit(); address = note = ""; sent = null; }
+  who = user.phone; address ||= user.address;
+  save();
+};
 
 const press = async (e) => {
   const b = e.target.closest("[data-act]"), area = e.currentTarget;

@@ -146,6 +146,40 @@ try {
     await admin.go("PUT", "/api/admin/orders/" + order.no, { status: "done" }); await locked();
     assert.equal(await stockOf(id) + now.items[0].qty, 5);
   });
+  await test("the owner can't confirm money for an order that was just changed", async () => {
+    const id = P[8].id, { order } = await b.go("POST", "/api/orders", { items: [{ id, qty: 1 }] }), at = "/api/admin/orders/" + order.no;
+    await admin.go("PUT", "/api/admin/products/" + id, { ...(await admin.go("GET", "/api/admin/all")).products.find((p) => p.id === id), stock: 50 });
+    const { order: now } = await b.go("PUT", "/api/orders/" + order.no, { items: [{ id, qty: 9 }] });
+    for (const x of [{ paid: true }, { noted: true }, { status: "done" }]) assert.equal((await admin.go("PUT", at, { ...x, total: order.total })).status, 409);
+    const seen = (await admin.go("GET", "/api/admin/orders")).orders.find((o) => o.no === order.no);
+    assert.deepEqual([seen.paid, seen.noted, seen.status], [0, 0, "new"]);
+    assert.equal((await admin.go("PUT", at, { paid: true, total: now.total })).status, 200);
+    assert.equal((await admin.go("PUT", at, { status: "done", total: now.total })).status, 200);
+  });
+  await test("a price that changed since the cart was shown stops the order", async () => {
+    const p = (await admin.go("GET", "/api/admin/all")).products[14], items = [{ id: p.id, qty: 2 }], seen = p.price * 2;
+    await admin.go("PUT", "/api/admin/products/" + p.id, { ...p, mrp: p.mrp + 10, price: p.price + 10 });
+    assert.match((await b.go("POST", "/api/orders", { items, seen })).error, /Prices have changed/);
+    const r = await b.go("POST", "/api/orders", { items, seen: seen + 20 });
+    assert.equal(r.order.total, seen + 20);
+    assert.equal((await b.go("PUT", "/api/orders/" + r.order.no, { items, seen })).status, 409);
+  });
+  await test("cancelling gives back only stock that was taken", async () => {
+    const id = P[15].id, count = async (stock) => admin.go("PUT", "/api/admin/products/" + id, { ...(await admin.go("GET", "/api/admin/all")).products.find((p) => p.id === id), stock });
+    await count(null);
+    const { order } = await b.go("POST", "/api/orders", { items: [{ id, qty: 3 }] });
+    await count(5);
+    await admin.go("PUT", "/api/admin/orders/" + order.no, { status: "cancelled" });
+    assert.equal(await stockOf(id), 5);
+    // Changing an order from before counting takes its items off the count, once.
+    await count(null);
+    const { order: o } = await b.go("POST", "/api/orders", { items: [{ id, qty: 3 }] });
+    await count(5);
+    assert.equal((await b.go("PUT", "/api/orders/" + o.no, { items: [{ id, qty: 2 }] })).status, 200);
+    assert.equal(await stockOf(id), 3);
+    await admin.go("PUT", "/api/admin/orders/" + o.no, { status: "cancelled" });
+    assert.equal(await stockOf(id), 5);
+  });
   await test("the same order sent several times is saved once", async () => {
     const id = P[10].id, body = { items: [{ id, qty: 2 }], key: crypto.randomUUID() }, base = (await admin.go("GET", "/api/admin/all")).products[10];
     await admin.go("PUT", "/api/admin/products/" + id, { ...base, stock: 10 });
@@ -352,6 +386,10 @@ try {
     assert.deepEqual(rs, [401, 401, 401, 401, 401, 429]);
     assert.equal((await bad.go("POST", "/api/login", { phone: "9123456780", pin: "582046" })).status, 429);
   });
+  await test("a new PIN from the owner also ends that lock", async () => {
+    const { pin } = await admin.go("POST", "/api/admin/reset-pin", { phone: "9123456780" });
+    assert.equal((await b.go("POST", "/api/login", { phone: "9123456780", pin })).status, 200);
+  });
   await test("owner resets a PIN: old login ends, new PIN works", async () => {
     const { pin } = await admin.go("POST", "/api/admin/reset-pin", { phone: "9876543210" });
     assert.equal((await a.go("GET", "/api/me")).user, null);
@@ -384,6 +422,12 @@ try {
     const rs = [];
     for (let i = 0; i < 6; i++) rs.push((await guest.go("POST", "/api/admin/login", { password: "no" + i })).status);
     assert.equal(rs.at(-1), 429);
+  });
+  await test("changing the end of an IPv6 address doesn't give more guesses", async () => {
+    const guess = async (ip) => (await guest.go("POST", "/api/admin/login", { password: "no" }, { "cf-connecting-ip": ip })).status, rs = [];
+    for (const end of ["::1", ":0:0:0:2", "::3:4", ":a:b:c:d", "::5", "::6"]) rs.push(await guess("2001:db8:0:2" + end));
+    assert.deepEqual(rs, [401, 401, 401, 401, 401, 429]);
+    assert.equal(await guess("2001:db8::3:0:0:0:1"), 401); // another home
   });
   console.log("All checks passed.");
 } catch (e) {

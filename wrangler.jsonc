@@ -7,5 +7,6 @@
   "d1_databases": [{ "binding": "DB" }],
   // Without this, each deploy deletes variables added in the dashboard as plain text.
   "keep_vars": true,
-  "observability": { "enabled": true, "traces": { "enabled": true } }
+  // Cloudflare's own log line holds the full address, which can include a name or number the owner searched for.
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false }, "traces": { "enabled": true } }
 }

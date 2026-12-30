@@ -97,7 +97,7 @@
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 60000);
   };
-  const sql = (v) => (v === null ? "NULL" : typeof v === "number" ? String(v) : `'${String(v).replace(/\0/g, "").replace(/'/g, "''")}'`);
+  const sql = (v) => (v === null ? "NULL" : typeof v === "number" ? String(v) : `'${String(v).replace(/\0/g, "").replace(/'/g, "''").replace(/BEGIN(?= TRANSACTION)/gi, "$&' || '")}'`); // these two words together can stop a restore
   const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
   // Writes the whole database as SQL that recreates it. Pictures go in pieces, because one statement can't be over 100 KB.
   const backup = async () => {
@@ -303,7 +303,7 @@
       body(`<div id="o-top"></div><div class="a-bar" id="a-alerts"></div><details class="a-more"><summary>Sound and order settings</summary><div class="a-bar" id="a-alerts-on"></div><div class="a-bar" id="a-sound"></div>
         <div class="a-bar"><label class="a-tick"><input type="checkbox" id="a-edits" ${data.shop.edit_on ? "checked" : ""}>Customers can change an order for</label><input id="a-minutes" type="number" min="1" max="1440" step="1" inputmode="numeric" value="${data.shop.edit_minutes}" aria-label="Minutes"><span>minutes after placing it</span></div></details>
         <dl class="stats" id="o-stats"></dl>
-        <div class="a-tabs" role="group" aria-label="Which orders">${[["", "All orders"], ["open", "Not paid yet"]].map(([k, v]) => `<button type="button" data-a="show" data-v="${k}">${v}</button>`).join("")}<input id="o-find" type="search" value="${esc(seek)}" placeholder="Order number, name or phone" aria-label="Find an order"></div>
+        <div class="a-tabs" role="group" aria-label="Which orders">${[["", "All orders"], ["open", "Not paid yet"]].map(([k, v]) => `<button type="button" data-a="show" data-v="${k}">${v}</button>`).join("")}<input id="o-find" type="search" value="${esc(seek)}" enterkeyhint="search" placeholder="Number, name or phone, then Enter" aria-label="Find an order"></div>
         <div class="o-filters" id="o-filters"></div><div id="o-list"></div>`);
       drawFilters(); drawSound(); drawAlerts();
     }
@@ -434,7 +434,7 @@
     snap: async () => {
       if (!window.quickPhotos && !await run(() => script("snap.js"))) return;
       await Promise.all(queue.values());
-      quickPhotos({ box: $("snap"), products: data.products, categories: data.categories, best: JSON.parse(data.shop.best || "[]"), api, art: productArt, esc, pack, toCanvas, done: () => { if (tab === "products" && $("a-body")) screens.products(); } });
+      quickPhotos({ box: $("snap"), products: data.products, categories: data.categories, best: JSON.parse(data.shop.best || "[]"), api, art: productArt, esc, pack, toCanvas, done: async () => { await run(reload); if (data && tab === "products" && $("a-body")) screens.products(); } });
     },
     refill: () => { find = ""; inCategory = ""; only = "low"; tab = "products"; frame(); },
     show: (b) => { show = b.dataset.v; refreshOrders(); },
@@ -501,10 +501,7 @@
   on("input", (e) => {
     const t = e.target;
     if (t.id === "p-find") { clearTimeout(typing); typing = setTimeout(() => findPeople(t.value), 300); }
-    if (t.id === "o-find") {
-      seek = t.value; clearTimeout(typing);
-      typing = setTimeout(refreshOrders, 300);
-    }
+    if (t.id === "o-find" && !t.value && seek) { seek = ""; refreshOrders(); }
     if (t.id === "a-find") { find = t.value; clearTimeout(typing); typing = setTimeout(rows, 150); }
     if (t.id === "e-mrp" || t.id === "e-off") { const m = Number($("e-mrp").value); if (m > 0) $("e-price").value = discounted(m, Number($("e-off").value)); }
     if (t.id === "e-price") { const m = Number($("e-mrp").value), n = Number(t.value); if (m > 0 && n > 0 && n <= m) $("e-off").value = percent({ mrp: m, price: n }); }
@@ -516,6 +513,8 @@
       if (await run(async () => { await api("PUT", "/admin/edits", { on, minutes }); await reload(); }, on ? `Customers can change orders for ${minutes} ${minutes === 1 ? "minute" : "minutes"}` : "Customers can't change orders")) refreshOrders();
       else { $("a-edits").checked = !!data.shop.edit_on; $("a-minutes").value = data.shop.edit_minutes; }
     }
+    // Searching old orders reads many rows, so it waits for Enter.
+    else if (t.id === "o-find") { if (seek !== t.value) { seek = t.value; refreshOrders(); } }
     else if (t.closest("#o-filters")) {
       look[t.id.slice(2)] = t.value;
       if (t.id === "o-period") {
@@ -533,16 +532,17 @@
     else if (t.dataset.o === "done") {
       const no = +t.closest("[data-no]").dataset.no, status = t.checked ? "done" : "new";
       kept.clear();
-      if (await run(() => api("PUT", "/admin/orders/" + no, { status }), t.checked ? `Order ${no} is paid` : `Order ${no} is not paid`)) {
+      if (await run(() => api("PUT", "/admin/orders/" + no, { status, total: orders.find((x) => x.no === no).total }), t.checked ? `Order ${no} is paid` : `Order ${no} is not paid`)) {
         const r = await run(() => api("GET", "/admin/orders?sum")); // only the new amount to collect
         if (r) open = r.open;
         orders.find((x) => x.no === no).status = status;
-      }
+      } else refreshOrders();
       if (tab === "orders") drawOrders();
     } else if (t.type === "checkbox" && t.dataset.o) {
       const o = orders.find((x) => x.no === +t.closest("[data-no]").dataset.no), k = t.dataset.o;
       kept.clear();
-      if (await run(() => api("PUT", "/admin/orders/" + o.no, { [k]: t.checked }), `Order ${o.no} saved`)) o[k] = t.checked ? 1 : 0;
+      if (await run(() => api("PUT", "/admin/orders/" + o.no, { [k]: t.checked, total: o.total }), `Order ${o.no} saved`)) o[k] = t.checked ? 1 : 0;
+      else refreshOrders();
       if (tab === "orders") drawOrders();
     } else if (t.dataset.c === "name") { if (t.value.trim()) saveCat(t.closest("[data-id]").dataset.id, { name: t.value }); else screens.categories(); }
     else if (t.dataset.c === "photo" && t.files[0]) { const id = t.closest("[data-id]").dataset.id, image = await run(() => upload(t.files[0])); if (image) saveCat(id, { image }); }
