@@ -400,12 +400,12 @@
     const as = (type) => new Promise((ok) => c.toBlob(ok, type, quality)), webp = await as("image/webp");
     return webp?.type === "image/webp" ? webp : await as("image/jpeg");
   };
-  const opened = async (file) => {
+  const opened = async (file, max = 700) => {
     const url = URL.createObjectURL(file), img = new Image();
     try {
       img.src = url;
       await img.decode().catch(() => { throw new Error("That file can't be read as a picture. Try a JPG or PNG."); });
-      return scaled(img, 700);
+      return scaled(img, max);
     } finally { URL.revokeObjectURL(url); }
   };
   // The small copy that the store's pages show.
@@ -416,8 +416,8 @@
       if (data.length < 40000 || quality < 0.5) return api("PUT", "/admin/thumbs/" + id, { data });
     }
   };
-  const upload = async (file) => {
-    const big = await opened(file), { id } = await api("POST", "/admin/image", await packed(big, 0.8));
+  const upload = async (big) => {
+    const { id } = await api("POST", "/admin/image", await packed(big, 0.8));
     await addSmall(id, big).catch(() => {}); // the store uses the photo itself until the next visit to admin makes it
     return id;
   };
@@ -430,21 +430,90 @@
     if (missing.length) space = (await api("GET", "/admin/thumbs")).size;
   };
 
+  // ---- background removal, by cutout/worker.js in this browser. Its files (5 MB) load when the first photo is added. ----
+  let cutter = null, resting = 0, onLoad = null, line = Promise.resolve();
+  const stopCutter = () => { cutter?.terminate(); cutter = null; };
+  // Gives the product cut out, or null if that didn't work. One photo at a time; one that is no longer wanted is skipped.
+  const cutOut = (big, wanted) => (line = line.then(() => wanted() && new Promise((ok) => {
+    clearTimeout(resting);
+    let timer = 0;
+    const end = (done, stop) => { clearTimeout(timer); if (stop) stopCutter(); else resting = setTimeout(stopCutter, 120000); ok(done); }; // it holds much memory, so not for long
+    const patience = () => { clearTimeout(timer); timer = setTimeout(() => end(null, true), 40000); };
+    try {
+      cutter ||= new Worker("cutout/worker.js");
+      cutter.onerror = () => end(null, true);
+      cutter.onmessage = ({ data: d }) => { if ("loaded" in d) { patience(); onLoad?.(d.loaded); } else end(d.done, "failed" in d); };
+      patience();
+      cutter.postMessage(big.getContext("2d").getImageData(0, 0, big.width, big.height));
+    } catch { end(null, true); }
+  })));
+  // The product in the middle of a white square, with the same margin for all, so products look alike in the store.
+  const onWhite = (cut) => {
+    const from = document.createElement("canvas"), c = document.createElement("canvas"), k = (700 * 0.86) / Math.max(cut.width, cut.height), w = cut.width * k, h = cut.height * k;
+    from.width = cut.width; from.height = cut.height; from.getContext("2d").putImageData(cut, 0, 0);
+    c.width = c.height = 700;
+    const g = c.getContext("2d");
+    g.imageSmoothingQuality = "high";
+    g.fillStyle = "#fff"; g.fillRect(0, 0, 700, 700); g.drawImage(from, (700 - w) / 2, (700 - h) / 2, w, h);
+    return c;
+  };
+  // editing.photo is a new photo that isn't uploaded yet: { original, cut, use: "cut" or "original", failed, note }.
+  const takePhoto = async (file) => {
+    const mine = editing, here = () => mine === editing;
+    $("e-error").textContent = ""; $("e-save").disabled = true;
+    let big;
+    try { big = await opened(file, 1400); } catch (x) { if (here()) { $("e-error").textContent = x.message; drawPhoto(); } return; }
+    if (!here()) return;
+    const p = mine.photo = { original: scaled(big, 700), cut: null, use: "cut", failed: false, note: "Removing the background…" }, wanted = () => here() && mine.photo === p;
+    drawPhoto();
+    const cut = await cutOut(big, () => {
+      if (wanted()) onLoad = (part) => { p.note = part < 1 ? `Getting ready, only the first time: ${Math.floor(part * 10) * 10}%` : "Removing the background…"; if (wanted()) drawNote(); };
+      return wanted();
+    });
+    if (cut) p.cut = onWhite(cut); else { p.use = "original"; p.failed = true; }
+    p.note = cut ? "" : "The background couldn't be removed, so the original photo is used.";
+    if (wanted()) drawPhoto();
+  };
+  const photoBox = (label, more = "") => `<div class="e-photo"><div class="pic" id="e-pic"></div><div><label class="btn file">${label}<input type="file" accept="image/*" id="e-file"></label>${more}</div></div>
+      <div class="a-tabs e-use" id="e-use" role="group" aria-label="Which photo to use" hidden><button type="button" data-a="use" data-v="cut">Background removed</button><button type="button" data-a="use" data-v="original">Keep original</button></div><p class="sub" id="e-note" role="status"></p>`;
+  const drawNote = () => { if ($("e-note").textContent !== editing.photo.note) $("e-note").textContent = editing.photo.note; };
+  const drawPhoto = () => {
+    const p = editing.photo, waiting = !!p && p.use === "cut" && !p.cut;
+    if (p) { $("e-pic").replaceChildren(p[p.use] || p.original); drawNote(); }
+    else { $("e-pic").innerHTML = editing.of ? categoryArt(editing.of, []) : productArt({ ...editing, name: $("e-name").value || "New" }); $("e-note").textContent = ""; }
+    $("e-pic").classList.toggle("busy", waiting);
+    $("e-use").hidden = !p || p.failed;
+    $("e-use").querySelectorAll("button").forEach((b) => { b.setAttribute("aria-pressed", p?.use === b.dataset.v); });
+    $("e-save").disabled = waiting || !!editing.saving || (!!editing.of && !p); // no saving while the photo isn't ready
+    const none = view.querySelector('[data-a="nophoto"]');
+    if (none) none.hidden = !editing.image && !p;
+  };
+  // Uploads the new photo in the form, if there is one, and only the version that was chosen. Saving again after an error doesn't upload it twice.
+  const sendPhoto = async ({ photo: p, image }) => { if (!p) return image; const c = p[p.use]; return (c.sent ||= await upload(c)); };
+  // While saving, the photo can't be changed and Save can't be pressed again.
+  const saving = (e, on) => { e.saving = on; view.querySelector(".e-photo").inert = $("e-use").inert = on; drawPhoto(); };
+  const openDialog = () => { const d = $("edit"); d.onclose = () => { editing = null; }; drawPhoto(); d.showModal(); };
+  const openCatPhoto = (c, file) => {
+    editing = { of: c, image: c.image };
+    $("edit").innerHTML = `<form id="cat-photo" novalidate><h2>Photo for ${esc(c.name)}</h2>${photoBox("Choose another")}
+      <p class="error" id="e-error" role="alert"></p><div class="e-end"><button type="button" class="btn" data-a="close">Cancel</button><button class="btn main" id="e-save">Save</button></div></form>`;
+    openDialog();
+    takePhoto(file);
+  };
+
   const openEdit = (p) => {
     editing = p ? { ...p } : { id: "", cat: inCategory || data.categories[0]?.id, name: "", hi: "", size: "", mrp: "", price: "", stock: null, image: "", art: null };
     const e = editing, d = $("edit");
     d.innerHTML = `<form id="edit-form" novalidate><h2>${p ? "Edit product" : "Add product"}</h2>
-      <div class="e-photo"><div class="pic" id="e-pic"></div><div><label class="btn file">${e.image ? "Change photo" : "Add photo"}<input type="file" accept="image/*" id="e-file"></label><button type="button" class="btn" data-a="nophoto">Remove photo</button></div></div>
+      ${photoBox(e.image ? "Change photo" : "Add photo", `<button type="button" class="btn" data-a="nophoto">Remove photo</button>`)}
       <label for="e-name">Name</label><input id="e-name" maxlength="100" value="${esc(e.name)}">
       <div class="e-two"><div><label for="e-hi">Hindi name</label><input id="e-hi" maxlength="100" value="${esc(e.hi)}"></div><div><label for="e-size">Size</label><input id="e-size" maxlength="40" placeholder="500 g" value="${esc(e.size)}"></div></div>
       <label for="e-cat">Category</label><select id="e-cat">${data.categories.map((c) => `<option value="${c.id}" ${c.id === e.cat ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select>
       <div class="e-four"><div><label for="e-mrp">MRP ₹</label><input id="e-mrp" type="number" min="1" step="any" inputmode="decimal" value="${e.mrp}"></div><div><label for="e-off">Discount %</label><input id="e-off" type="number" min="0" max="90" step="any" inputmode="decimal" value="${p ? percent(p) : 0}"></div>
       <div><label for="e-price">Price ₹</label><input id="e-price" type="number" min="1" step="any" inputmode="decimal" value="${e.price}"></div><div><label for="e-stock">Stock</label><input id="e-stock" type="number" min="0" step="1" inputmode="numeric" placeholder="any" value="${e.stock ?? ""}"></div></div>
       <p class="error" id="e-error" role="alert"></p><div class="e-end">${p ? `<button type="button" class="btn danger" data-a="delete">Delete</button>` : ""}<button type="button" class="btn" data-a="close">Cancel</button><button class="btn main" id="e-save">Save</button></div></form>`;
-    drawPhoto();
-    d.showModal();
+    openDialog();
   };
-  const drawPhoto = () => { $("e-pic").innerHTML = productArt({ ...editing, name: $("e-name").value || "New" }); view.querySelector('[data-a="nophoto"]').hidden = !editing.image; };
 
   // ---- events ----
   const acts = {
@@ -492,10 +561,12 @@
     new: () => openEdit(null),
     edit: (b) => openEdit(data.products.find((p) => p.id === b.closest("[data-id]").dataset.id)),
     close: () => $("edit").close(),
-    nophoto: () => { editing.image = ""; drawPhoto(); },
+    nophoto: () => { editing.image = ""; editing.photo = null; drawPhoto(); },
+    use: (b) => { editing.photo.use = b.dataset.v; drawPhoto(); },
     delete: async (b) => {
       if (!sure(b, "Tap again to delete")) return;
-      if (await run(async () => { await api("DELETE", "/admin/products/" + editing.id); await reload(); }, "Product deleted")) { picked.delete(editing.id); $("edit").close(); screens.products(); }
+      const { id } = editing;
+      if (await run(async () => { await api("DELETE", "/admin/products/" + id); await reload(); }, "Product deleted")) { picked.delete(id); $("edit").close(); screens.products(); }
     },
     bulk: async (b) => {
       const action = b.dataset.v, value = $("a-off").value;
@@ -560,13 +631,8 @@
       else refreshOrders();
       if (tab === "orders") drawOrders();
     } else if (t.dataset.c === "name") { if (t.value.trim()) saveCat(t.closest("[data-id]").dataset.id, { name: t.value }); else screens.categories(); }
-    else if (t.dataset.c === "photo" && t.files[0]) { const id = t.closest("[data-id]").dataset.id, image = await run(() => upload(t.files[0])); if (image) saveCat(id, { image }); }
-    else if (t.id === "e-file" && t.files[0]) {
-      $("e-error").textContent = ""; $("e-save").disabled = true;
-      const mine = editing;
-      try { mine.image = await upload(t.files[0]); if (mine === editing) drawPhoto(); } catch (x) { $("e-error").textContent = x.message; }
-      if ($("e-save")) $("e-save").disabled = false;
-    }
+    else if (t.dataset.c === "photo" && t.files[0]) { const file = t.files[0]; openCatPhoto(data.categories.find((c) => c.id === t.closest("[data-id]").dataset.id), file); t.value = ""; }
+    else if (t.id === "e-file" && t.files[0]) { const file = t.files[0]; takePhoto(file); t.value = ""; } // emptied, so the same photo can be chosen again
   });
   on("submit", async (e) => {
     e.preventDefault();
@@ -578,15 +644,25 @@
     } else if (id === "shop-form") {
       if (await run(async () => { await api("PUT", "/admin/shop", Object.fromEntries(new FormData(e.target))); await reload(); }, "Shop details saved")) screens.shop();
     } else if (id === "edit-form") {
-      const p = { ...editing, checked: true, name: $("e-name").value, hi: $("e-hi").value, size: $("e-size").value, cat: $("e-cat").value, mrp: $("e-mrp").value, price: $("e-price").value, stock: $("e-stock").validity.badInput ? -1 : $("e-stock").value };
-      if (p.id && String(p.stock) === String(editing.stock ?? "")) delete p.stock;
-      $("e-save").disabled = true;
+      const mine = editing, { photo, saving: _, ...old } = mine, p = { ...old, checked: true, name: $("e-name").value, hi: $("e-hi").value, size: $("e-size").value, cat: $("e-cat").value, mrp: $("e-mrp").value, price: $("e-price").value, stock: $("e-stock").validity.badInput ? -1 : $("e-stock").value };
+      if (p.id && String(p.stock) === String(mine.stock ?? "")) delete p.stock;
+      saving(mine, true);
       try {
+        p.image = await sendPhoto(mine);
+        if (mine !== editing) return; // closed meanwhile
         await queue.get(p.id);
         await (p.id ? api("PUT", "/admin/products/" + p.id, p) : api("POST", "/admin/products", p));
         await reload();
         $("edit").close(); screens.products(); message(`${p.name} saved`);
-      } catch (x) { $("e-error").textContent = x.message; $("e-save").disabled = false; }
+      } catch (x) { if (mine === editing) { $("e-error").textContent = x.message; saving(mine, false); } }
+    } else if (id === "cat-photo") {
+      const mine = editing;
+      saving(mine, true);
+      try {
+        const image = await sendPhoto(mine);
+        if (mine !== editing) return;
+        $("edit").close(); saveCat(mine.of.id, { image });
+      } catch (x) { if (mine === editing) { $("e-error").textContent = x.message; saving(mine, false); } }
     }
   });
   // Leaving admin: the store should show what was just changed.

@@ -55,7 +55,7 @@ Later pushes to the branch you connected go live by themselves. They never overw
 Needs Node 22. Copy `.dev.vars.example` to `.dev.vars`, then `npm install` and `npm run dev`.
 
 - `src/worker.js` server and database, `src/seed.js` starting catalogue (used once)
-- `public/` the store; `admin.js` is the admin panel, `qr.js` is the [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) library (MIT), `art.js` draws products that have no photo
+- `public/` the store; `admin.js` is the admin panel, `qr.js` is the [qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator) library (MIT), `art.js` draws products that have no photo, `cutout/` removes the background from new photos in the owner's browser (sources and licences in `cutout/LICENSES.txt`)
 - `npm test` checks the server on a throwaway database. GitHub also runs it on every push (`.github/workflows/test.yml`); a failed run does not stop a release
 - The Sales report is made with React, in `src/report.jsx`. After changing it, run `npm run build`, which writes `public/report.js`. Only admin loads that file, so the store stays quick on phones.
 - The store offers its app 5 seconds after someone opens it, again after 3 days, then once a week. It stops once the app is installed. See `offerApp` in `public/app.js`.
