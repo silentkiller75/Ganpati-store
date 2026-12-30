@@ -276,6 +276,8 @@ const waLink = (o) => {
     ...(o.address === null ? [] : [o.address ? "Deliver to: " + o.address : "I will collect it from the shop."]), "Payment: " + payName(o), ...(o.note ? ["Note: " + o.note] : [])];
   return `https://wa.me/${DB.shop.whatsapp}?text=${encodeURIComponent(lines.join("\n")).replace(/'/g, "%27")}`;
 };
+// In the same tab, because browsers often block a new one after a wait. Inside a frame (the test page) only a new tab can open it.
+const openChat = (link) => { if (window.top === window) location.href = link; else window.open(link, "_blank", "noopener"); };
 const pickChat = () => (DB.shop.whatsapp ? "" : " WhatsApp will ask you to pick the shop's chat.");
 const radio = (name, value, now, label, hint) => `<label class="pick"><input type="radio" name="${name}" value="${value}" ${value === now ? "checked" : ""}><span>${label}${hint ? `<small>${hint}</small>` : ""}</span></label>`;
 const checkout = () => `<fieldset><legend>How do you want it?</legend>${radio("deliver", "yes", deliver ? "yes" : "no", "Deliver it")}${radio("deliver", "no", deliver ? "yes" : "no", "I'll collect it")}</fieldset>
@@ -297,7 +299,7 @@ const cartPage = () => {
   <aside class="bill"><p class="total"><span>Total</span><b>${rupees(total())}</b></p>${deliveryLine({ address: deliver ? null : "" })}${saved() > 0 ? `<p class="ok">You save ${rupees(saved())}</p>` : ""}
     ${checkout()}
     <label for="note">Anything else?</label><textarea id="note" rows="3" maxlength="300" placeholder="A brand, a size, something not listed">${esc(note)}</textarea>
-    ${DB.shop.closed ? `<p class="notice">${closedText()}</p>` : user ? `<button type="button" class="go" data-act="place">${editing ? "Save changes" : "Place order"}</button><p class="error" id="error" role="alert"></p><p class="hint">${editing ? "Uses today's prices." : `Next, you send it to the shop on WhatsApp.${DB.shop.editMinutes ? ` You can change it for ${DB.shop.editMinutes} ${DB.shop.editMinutes === 1 ? "minute" : "minutes"}.` : ""}`}</p>`
+    ${DB.shop.closed ? `<p class="notice">${closedText()}</p>` : user ? `<button type="button" class="go" data-act="place">${editing ? "Save changes and send" : "Place order on WhatsApp"}</button><p class="error" id="error" role="alert"></p><p class="hint">${editing ? "Uses today's prices. WhatsApp opens with the new list. Press send there." : `WhatsApp opens with your order typed. Press send there.${DB.shop.editMinutes ? ` You can change it for ${DB.shop.editMinutes} ${DB.shop.editMinutes === 1 ? "minute" : "minutes"}.` : ""}`}</p>`
       : `<button type="button" class="go" data-act="login">Log in to order</button><p class="hint">New here? Make a free account with your name and WhatsApp number. Your cart stays as it is.</p>`}
     ${editing ? keep : `<p class="links"><button type="button" data-act="clear">Empty cart</button></p>`}</aside></div>`;
 };
@@ -307,8 +309,8 @@ const orderCard = (o) => `<li class="order"><div class="order-top"><h2>Order ${o
   <ul>${o.items.map((i) => `<li><span>${esc(i.name)} <span class="size">${esc(i.size)} × ${i.qty}</span></span><b>${rupees(i.price * i.qty)}</b></li>`).join("")}</ul>
   ${o.note ? `<p class="size">${esc(o.note)}</p>` : ""}<p class="total"><span>Total</span><b>${rupees(o.total)}</b></p>${deliveryLine(o)}${howLines(o)}
   <p class="links">${o.items.length ? `<button type="button" data-act="again" data-no="${o.no}">Order again</button>` : ""}${o.status === "cancelled" ? "" : `<a href="${waLink(o)}" target="_blank" rel="noopener">Send on WhatsApp</a>${Date.now() < o.until ? `<button type="button" data-act="edit" data-no="${o.no}">Change order (until ${clock(o.until)})</button>` : ""}${o.pay === "upi" && !o.paid && o.status === "new" && upi ? `<button type="button" data-act="payNow" data-no="${o.no}">Pay by UPI</button>` : ""}`}</p></li>`;
-const placedPage = (o) => `<div class="done"><h1>Order ${o.no} is ${o.edited ? "changed" : "saved"}</h1><p>${o.edited ? "Send the new list to the shop on WhatsApp." : "Send it to the shop on WhatsApp so they start on it."}${user && !user.verified ? ` <b>Send it from ${user.phone}.</b> The shop packs your order only after it arrives from this number.` : ""}${pickChat()}</p>
-  <a class="go" href="${waLink(o)}" target="_blank" rel="noopener">Send on WhatsApp</a>${o.pay === "upi" && upi ? `<button type="button" class="go plain" data-act="payNow" data-no="${o.no}">Then pay ${rupees(o.total)} by UPI</button>` : ""}</div>`;
+const placedPage = (o) => `<div class="done"><h1>Order ${o.no} is ${o.edited ? "changed" : "saved"}</h1><p>${o.edited ? "Press send in WhatsApp, so the shop gets the new list." : "Press send in WhatsApp, so the shop starts on it."}${user && !user.verified ? ` <b>Send it from ${user.phone}.</b> The shop packs your order only after it arrives from this number.` : ""}${pickChat()}</p>
+  <a class="go" href="${waLink(o)}" target="_blank" rel="noopener">Open WhatsApp</a>${o.pay === "upi" && upi ? `<button type="button" class="go plain" data-act="payNow" data-no="${o.no}">Then pay ${rupees(o.total)} by UPI</button>` : ""}</div>`;
 // The QR code is made on this device. Nothing here can see whether the money arrived: the shop checks its UPI app.
 async function showPay(o) {
   if (!window.qrcode) await new Promise((ok, no) => document.head.append(Object.assign(document.createElement("script"), { src: "qr.js", onload: ok, onerror: () => no(new Error("Check your internet and try again.")) })));
@@ -464,6 +466,9 @@ const actions = {
       loadShop().catch(() => {});
       api("GET", "/me").then((r) => { user = r.user || user; }).catch(() => {}); // "Buy again" now knows this order too
       goTo("orders");
+      // Show the saved order first, so it is there, with its own WhatsApp button, when they come back.
+      for (let i = 0; i < 15 && !document.querySelector(".done"); i++) await new Promise((ok) => setTimeout(ok, 100));
+      openChat(waLink(order));
     } catch (e) {
       if (e.status === 401) { user = null; showUser(); render(); } else {
         // Stock, prices or opening may have changed, so show the cart as it is now.

@@ -26,7 +26,7 @@ a{color:inherit}
 main:focus{outline:none}
 svg,img{display:block}
 .search label svg,.dock svg,.close svg{fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-:is(.pic,.tile,.thumb,.fly,.hero-pic,#q-pic) text,.fly text{font-family:Mukta,sans-serif;font-weight:700;text-anchor:middle}
+:is(.pic,.tile,.thumb,.fly,.hero-pic) text,.fly text{font-family:Mukta,sans-serif;font-weight:700;text-anchor:middle}
 h1,h2,.brand,.price,.total b,.go,.add,.step b{font-family:var(--big);font-weight:700}
 h1{font-size:1.75rem;line-height:1.15;letter-spacing:-.01em}
 h2{font-size:1.4rem;line-height:1.2}
