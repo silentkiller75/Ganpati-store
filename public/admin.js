@@ -147,7 +147,7 @@
     return ok;
   };
 
-  const busy = () => $("o-list")?.contains(document.activeElement) && document.activeElement.matches("input");
+  const busy = () => $("o-list")?.contains(document.activeElement) && document.activeElement.matches("input, select");
 
   // ---- choosing days: shared by the orders list and the sales report. A day is its number since 1970, by the Indian clock. ----
   const PERIODS = { today: "Today", yesterday: "Yesterday", week: "Last 7 days", days30: "Last 30 days", month: "This month", last: "Last month", dates: "Choose dates" };
@@ -209,7 +209,7 @@
           <span class="a-off"><input id="a-off" type="number" min="0" max="90" inputmode="decimal" aria-label="Discount percent" placeholder="%"><button type="button" class="btn" data-a="bulk" data-v="discount">Set discount</button></span>
           <button type="button" class="btn" data-a="bulk" data-v="in">In stock</button><button type="button" class="btn" data-a="bulk" data-v="out">Out of stock</button><button type="button" class="btn" data-a="bulk" data-v="checked">Price is right</button></div>
         <div class="a-head" aria-hidden="true"><span></span><span></span><span>Product</span><span>MRP ₹</span><span>Discount %</span><span>Price ₹</span><span>Stock</span><span></span></div>
-        <ul class="a-rows" id="a-rows"></ul><p class="hint">Changes in the list save by themselves. Leave stock empty if you don't count it; type 0 when it runs out. Online orders lower the count, counter sales don't.</p>`);
+        <ul class="a-rows" id="a-rows"></ul><p class="hint">Changes in the list save by themselves. Turn off <b>In stock</b> when something runs out. Leave the stock box empty if you don't count it. Online orders lower the count, counter sales don't.</p>`);
       rows();
     },
     categories() {
@@ -338,8 +338,13 @@
 
   // ---- orders ----
   const waTo = (phone, words) => `https://wa.me/91${phone}?text=${encodeURIComponent(words).replace(/'/g, "%27")}`;
+  const lackList = (o) => o.lacks.map((l) => `${l.qty} x ${l.name}${l.size ? ` ${l.size}` : ""}`).join(", ");
+  let lacking = 0; // the number of the order in which the owner is choosing what isn't there
+  const gone = new Set(); // what ran out since admin was opened, to point it out in the other orders that have it
+  const itemRow = (o, i) => `<li><span>${esc(i.name)} <span class="size">${esc(i.size)} × ${i.qty}</span>${o.status === "new" && gone.has(i.id) && !o.lacks.some((l) => l.id === i.id) ? ` <b class="low">Out of stock now</b>` : ""}</span><b>${rupees(i.price * i.qty)}</b>
+    ${lacking === o.no && o.status === "new" ? `<div class="a-lack" data-id="${esc(i.id)}">${i.qty > 1 ? `<label>I have <select aria-label="How many ${esc(i.name)} you have">${Array.from({ length: i.qty }, (_, n) => `<option value="${n}">${n || "none"}</option>`).join("")}</select></label>` : ""}<button type="button" class="btn danger" data-a="lack" aria-label="${esc(i.name)} is not available">Not available</button></div>` : ""}</li>`;
   const updateText = (o) => {
-    const money = rupees(o.total), what = { new: `we have received your ${o.edited ? "changed " : ""}order ${o.no} for ${money}.`, done: `we have received ${money} for order ${o.no}. Thank you for shopping with us!`, cancelled: `your order ${o.no} has been cancelled.` }[o.status];
+    const money = rupees(o.total), what = { new: o.lacks.length ? `sorry, this is not available for your order ${o.no}: ${lackList(o)}. We have taken it out. Your new total is ${money}.` : `we have received your ${o.edited ? "changed " : ""}order ${o.no} for ${money}.`, done: `we have received ${money} for order ${o.no}. Thank you for shopping with us!`, cancelled: `your order ${o.no} has been cancelled.` }[o.status];
     const ask = o.pay === "upi" && o.status === "new" && data.shop.upi ? ` Please pay ${money} by UPI to ${data.shop.upi} and send the screenshot here.` : "";
     return `Hello ${o.name}, ${what}${ask}\n- Ganpati Mart`;
   };
@@ -348,11 +353,11 @@
     <p>${esc(o.name)}${o.phone ? `, <a href="tel:+91${o.phone}">${o.phone}</a>${o.verified ? ` <span class="ok">Number checked</span>` : ""}${o.blocked ? ` <span class="low">Blocked</span>` : ""}` : ""}</p><p class="sub">${when(o.created)}</p>
     ${o.phone && !o.verified && o.status === "new" ? `<div class="notice"><p><b>Check the number before packing.</b> Open the chat. If this order is there, the number is really theirs. If the chat is empty, the number is wrong or fake.</p><div class="a-jobs"><a class="btn" href="https://wa.me/91${o.phone}" target="_blank" rel="noopener">Open chat</a><button type="button" class="btn main" data-a="verify">Number matches</button></div></div>` : ""}
     ${o.edited ? `<p class="notice"><b>Changed by the customer</b> on ${when(o.edited)}. Use this list, not the first WhatsApp message.</p>` : ""}${Date.now() < o.until ? `<p class="notice">The customer can change this until ${clock(o.until)}. Pack it after that.</p>` : ""}
-    <ul>${o.items.map((i) => `<li><span>${esc(i.name)} <span class="size">${esc(i.size)} × ${i.qty}</span></span><b>${rupees(i.price * i.qty)}</b></li>`).join("")}</ul>
-    ${o.note ? `<p class="notice">${esc(o.note)}</p>` : ""}${feeLine(o.fee)}<p class="total"><span>Total</span><b>${rupees(o.total)}</b></p>${howLines(o)}
+    <ul>${o.items.map((i) => itemRow(o, i)).join("")}</ul>
+    ${o.lacks.length ? `<p class="notice"><b>Not available:</b> ${esc(lackList(o))}. The total is already lower.${o.phone && o.status === "new" ? " Tell the customer with the button below." : ""}</p>` : ""}${o.note ? `<p class="notice">${esc(o.note)}</p>` : ""}${feeLine(o.fee)}<p class="total"><span>Total</span><b>${rupees(o.total)}</b></p>${howLines(o)}
     ${o.pay === "upi" && o.status === "cancelled" ? `<p class="notice">If they already paid by UPI, return ${rupees(o.total)}.</p>` : ""}
     ${o.status === "cancelled" ? "" : `<label class="a-tick paid"><input type="checkbox" data-o="done" ${o.status === "done" ? "checked" : ""}>Paid</label>`}
-    ${o.phone || o.status === "new" ? `<div class="a-jobs">${o.phone ? `<a class="btn" href="${waTo(o.phone, updateText(o))}" target="_blank" rel="noopener">Send update</a>` : ""}${/^https:/.test(o.khata_link) ? `<a class="btn" href="${esc(o.khata_link)}" target="_blank" rel="noopener">Open Khatabook</a>` : ""}${o.status === "new" ? `<button type="button" class="btn danger" data-a="cancel-order">Cancel order</button>` : ""}</div>` : ""}</li>`;
+    ${o.phone || o.status === "new" ? `<div class="a-jobs">${o.phone ? `<a class="btn${o.lacks.length && o.status === "new" ? " main" : ""}" href="${waTo(o.phone, updateText(o))}" target="_blank" rel="noopener">${o.lacks.length && o.status === "new" ? "Tell the customer" : "Send update"}</a>` : ""}${/^https:/.test(o.khata_link) ? `<a class="btn" href="${esc(o.khata_link)}" target="_blank" rel="noopener">Open Khatabook</a>` : ""}${o.status === "new" && o.items.length ? `<button type="button" class="btn" data-a="lacking" aria-expanded="${lacking === o.no}">${lacking === o.no ? "Close" : "Item not available"}</button>` : ""}${o.status === "new" ? `<button type="button" class="btn danger" data-a="cancel-order">Cancel order</button>` : ""}</div>` : ""}</li>`;
   const openBar = () => data.shop.closed ? `<div class="a-bar shut"><span class="dot"></span><b>Shop is closed. No new orders.</b><button type="button" class="btn main" data-a="open">Open the shop</button></div>`
     : data.resting ? `<div class="a-bar shut"><span class="dot"></span><b>Closed for now. Opens by itself at ${data.times.from}.</b><span class="sub">Change the times in Shop details.</span></div>`
     : `<div class="a-bar"><span class="dot"></span><b>Shop is open${data.times ? ` until ${data.times.to}` : ""}</b><input id="a-closed" maxlength="120" placeholder="Message, like: Opens at 7 am" aria-label="Message to show while closed"><button type="button" class="btn" data-a="shut">Close the shop</button></div>`;
@@ -401,7 +406,7 @@
       ({ "": true, check: !p.checked, out: p.stock === 0, low: p.stock !== null && p.stock <= FEW, off: p.price < p.mrp, front: p.front > 0, photo: !p.image })[only]);
   };
   const row = (p) => `<li class="a-row" data-id="${p.id}"><input type="checkbox" data-f="pick" ${picked.has(p.id) ? "checked" : ""} aria-label="Select ${esc(p.name)}"><span class="thumb">${productArt(p)}</span>
-    <div class="what"><h2>${esc(p.name)}</h2><p>${esc(p.size)}${p.size ? " · " : ""}${esc(cat(p.cat))}${p.checked ? "" : ` · <b class="low">price to check</b>`}</p>${kin(p)[0] === p ? `<label class="a-front"><input type="checkbox" role="switch" data-f="front" ${p.front ? "checked" : ""} aria-label="Show ${esc(p.name)} at the top of the home page">Show at the top</label>` : ""}</div>
+    <div class="what"><h2>${esc(p.name)}</h2><p>${esc(p.size)}${p.size ? " · " : ""}${esc(cat(p.cat))}${p.checked ? "" : ` · <b class="low">price to check</b>`}</p><label class="a-front"><input type="checkbox" role="switch" data-f="have" ${p.stock === 0 ? "" : "checked"} aria-label="${esc(p.name)} ${esc(p.size)} is in stock">In stock</label>${kin(p)[0] === p ? `<label class="a-front"><input type="checkbox" role="switch" data-f="front" ${p.front ? "checked" : ""} aria-label="Show ${esc(p.name)} at the top of the home page">Show at the top</label>` : ""}</div>
     <label><span>MRP ₹</span><input type="number" data-f="mrp" min="1" step="any" inputmode="decimal" value="${p.mrp}" aria-label="MRP of ${esc(p.name)}"></label>
     <label><span>Discount %</span><input type="number" data-f="off" min="0" max="90" step="any" inputmode="decimal" value="${percent(p)}" aria-label="Discount on ${esc(p.name)}"></label>
     <label><span>Price ₹</span><input type="number" data-f="price" min="1" step="any" inputmode="decimal" value="${p.price}" aria-label="Price of ${esc(p.name)}"></label>
@@ -420,8 +425,9 @@
     view.querySelectorAll('[data-a="bulk"]').forEach((b) => { b.disabled = !picked.size; });
   };
   const queue = new Map(); // one save at a time per product, so quick edits can't overwrite each other
-  const saveRow = (p) => {
-    const job = (queue.get(p.id) || Promise.resolve()).then(() => run(() => api("PUT", "/admin/products/" + p.id, p), `${p.name} saved`));
+  const shelf = new Map(); // the count each product had when it was switched off, in case that was a slip
+  const saveRow = (p, done = `${p.name} saved`) => {
+    const job = (queue.get(p.id) || Promise.resolve()).then(() => run(() => api("PUT", "/admin/products/" + p.id, p), done));
     queue.set(p.id, job);
     return job;
   };
@@ -434,9 +440,14 @@
       return;
     }
     const box = (k) => li.querySelector(`[data-f=${k}]`), before = { ...p }, n = Number(input.value);
-    if (f === "stock") {
+    if (f === "have") {
+      if (!input.checked) shelf.set(p.id, p.stock);
+      p.stock = input.checked ? shelf.get(p.id) ?? null : 0;
+      box("stock").value = p.stock ?? "";
+    } else if (f === "stock") {
       if (input.validity.badInput || (input.value !== "" && !(Number.isInteger(n) && n >= 0))) { input.value = p.stock ?? ""; return message("Stock must be a whole number, or empty.", true); }
       p.stock = input.value === "" ? null : n;
+      box("have").checked = p.stock !== 0;
     } else {
       if (f === "off" ? !(n >= 0 && n <= 90) : !(n > 0)) { input.value = f === "off" ? percent(p) : p[f]; return message(f === "off" ? "Discount must be from 0 to 90%." : "Enter an amount above 0.", true); }
       if (f === "price" && n > p.mrp) { input.value = p.price; return message("The price can't be more than the MRP. Change the MRP first.", true); }
@@ -450,7 +461,8 @@
     }
     // Send the stock only when it was typed here, so a price change can't undo a sale made meanwhile.
     const { stock, ...rest } = p;
-    if (await saveRow(f === "stock" ? { ...p } : rest)) refill(); else { Object.assign(p, before); if ($("a-rows")) rows(); }
+    const about = f === "stock" || f === "have";
+    if (await saveRow(about ? { ...p } : rest, f === "have" ? `${p.name} is ${input.checked ? "in stock again" : "out of stock"}` : undefined)) { if (about) p.stock === 0 ? gone.add(p.id) : gone.delete(p.id); refill(); } else { Object.assign(p, before); if ($("a-rows")) rows(); }
   };
 
   // ---- pictures: shrunk in the browser first, so uploads are quick and pages stay light ----
@@ -676,6 +688,20 @@
       const no = +b.closest("[data-no]").dataset.no;
       kept.clear();
       if (await run(async () => { await api("PUT", "/admin/orders/" + no, { status: "cancelled" }); await reload(); }, `Order ${no} cancelled`)) refreshOrders();
+    },
+    lacking: (b) => { const no = +b.closest("[data-no]").dataset.no; lacking = lacking === no ? 0 : no; drawOrders(); view.querySelector(`[data-no="${no}"] [data-a=lacking]`).focus(); },
+    lack: async (b) => {
+      const no = +b.closest("[data-no]").dataset.no, box = b.closest("[data-id]"), id = box.dataset.id, o = orders.find((x) => x.no === no), name = o.items.find((i) => i.id === id).name;
+      b.disabled = true;
+      kept.clear();
+      const r = await run(() => api("PUT", "/admin/orders/" + no, { lack: id, have: Number(box.querySelector("select")?.value || 0), total: o.total }));
+      if (!r) return refreshOrders();
+      Object.assign(o, r); lacking = 0; gone.add(id);
+      const p = data.products.find((x) => x.id === id), also = orders.filter((x) => x.no !== no && x.status === "new" && x.items.some((i) => i.id === id) && !x.lacks.some((l) => l.id === id)).map((x) => x.no);
+      if (p) p.stock = 0;
+      refill(); drawOrders();
+      message(`${name} is taken out, and out of stock in the store.${also.length ? ` Also in order ${also.join(", ")}.` : ""}`);
+      refreshOrders(); // today's amounts
     },
     alerts: async (b) => {
       b.disabled = true;

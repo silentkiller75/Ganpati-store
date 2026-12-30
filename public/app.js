@@ -343,10 +343,11 @@ const cartPage = () => {
 };
 const STATUS = { new: "Placed", done: "Paid", cancelled: "Cancelled" };
 const clock = (t) => new Date(t).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
+const lackList = (o) => o.lacks.map((l) => `${l.qty} x ${esc(l.name)}${l.size ? ` ${esc(l.size)}` : ""}`).join(", "); // what the shop didn't have
 // Only a new customer can send a waiting order again: they can't order more until the shop has seen its message.
 const orderCard = (o) => `<li class="order"><div class="order-top"><h2>Order ${o.no}</h2><span class="status ${o.status}">${STATUS[o.status]}</span></div><p class="sub">${when(o.created)}</p>
   <ul>${o.items.map((i) => `<li><span>${esc(i.name)} <span class="size">${esc(i.size)} × ${i.qty}</span></span><b>${rupees(i.price * i.qty)}</b></li>`).join("")}</ul>
-  ${o.note ? `<p class="size">${esc(o.note)}</p>` : ""}${feeLine(o.fee)}<p class="total"><span>Total</span><b>${rupees(o.total)}</b></p>${howLines(o)}
+  ${o.lacks.length ? `<p class="notice"><b>Not available:</b> ${lackList(o)}. ${o.status === "new" ? "It is taken off your total." : ""}</p>` : ""}${o.note ? `<p class="size">${esc(o.note)}</p>` : ""}${feeLine(o.fee)}<p class="total"><span>Total</span><b>${rupees(o.total)}</b></p>${howLines(o)}
   <p class="links">${o.items.length ? `<button type="button" data-act="again" data-no="${o.no}">Order again</button>` : ""}${o.status === "cancelled" ? "" : `${o.status === "new" && !user.verified ? `<a href="${waLink(o)}" target="_blank" rel="noopener">Send on WhatsApp</a>` : ""}${Date.now() < o.until ? `<button type="button" data-act="edit" data-no="${o.no}">Change order (until ${clock(o.until)})</button>` : ""}${o.pay === "upi" && !o.paid && o.status === "new" && upi ? `<button type="button" data-act="payNow" data-no="${o.no}">Pay by UPI</button>` : ""}`}</p></li>`;
 const placedPage = (o) => `<div class="done"><h1>Order ${o.no} is ${o.edited ? "changed" : "saved"}</h1><p>${o.edited ? "Press send in WhatsApp, so the shop gets the new list." : "Press send in WhatsApp, so the shop starts on it."}${user && !user.verified ? ` <b>Send it from ${user.phone}.</b> The shop packs your order only after it arrives from this number.` : ""}${pickChat()}</p>
   <a class="go" href="${waLink(o)}" target="_blank" rel="noopener">Open WhatsApp</a></div>`;

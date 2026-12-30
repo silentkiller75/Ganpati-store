@@ -578,6 +578,38 @@ try {
     assert.equal((await b.go("GET", "/api/me")).user.name, "Bala");
     assert.ok((await admin.go("GET", "/api/admin/orders")).orders.some((o) => o.phone === "9123456780"));
   });
+  await test("the owner takes out what isn't there: total, stock and the customer's view follow", async () => {
+    const c = new Browser(), [x, y] = [P[20], P[21]], put = (no, body) => admin.go("PUT", "/api/admin/orders/" + no, body), see = async (no) => (await c.go("GET", "/api/orders")).orders.find((o) => o.no === no);
+    assert.equal((await c.go("POST", "/api/login", { phone: "9000000001", pin: "273916" })).status, 200);
+    for (const p of [x, y]) await admin.go("PUT", "/api/admin/products/" + p.id, { ...p, stock: null });
+    const { order: o } = await c.go("POST", "/api/orders", { items: [{ id: x.id, qty: 3 }, { id: y.id, qty: 1 }], deliver: true, address: "12 Temple Road, Pune" });
+    assert.equal((await c.go("PUT", "/api/admin/orders/" + o.no, { lack: y.id, have: 0, total: o.total })).status, 401);
+    for (const [body, status] of [[{ lack: x.id, have: 3 }, 400], [{ lack: x.id, have: -1 }, 400], [{ lack: x.id }, 400], [{ lack: "nothing", have: 0 }, 409], [{ lack: x.id, have: 0, total: 1 }, 409]]) assert.equal((await put(o.no, { total: o.total, ...body })).status, status);
+    assert.equal(await stockOf(x.id), null); // nothing happened yet
+    // Two taps at the same moment take it out once.
+    const twice = await Promise.all([1, 2].map(() => put(o.no, { lack: x.id, have: 1, total: o.total })));
+    assert.deepEqual(twice.map((r) => r.status).sort(), [200, 409]);
+    let now = await see(o.no);
+    assert.equal(now.total, Math.round((o.total - 2 * x.price) * 100) / 100);
+    assert.deepEqual([now.items.map((i) => i.qty).sort(), now.lacks], [[1, 1], [{ id: x.id, name: x.name, size: x.size, qty: 2 }]]);
+    assert.equal(await stockOf(x.id), 0);
+    // The customer can still change the rest, but can't get back what isn't there.
+    assert.equal((await c.go("PUT", "/api/orders/" + o.no, { items: [{ id: x.id, qty: 2 }], deliver: true, address: "12 Temple Road, Pune" })).status, 409);
+    const changed = await c.go("PUT", "/api/orders/" + o.no, { items: [{ id: x.id, qty: 1 }, { id: y.id, qty: 2 }], deliver: true, address: "12 Temple Road, Pune" });
+    assert.deepEqual([changed.status, changed.order.lacks.length], [200, 1]);
+    const rest = await put(o.no, { lack: x.id, have: 0, total: changed.order.total });
+    assert.deepEqual([rest.status, rest.total, rest.lacks[0].qty, rest.lacks.length], [200, Math.round((2 * y.price + o.fee) * 100) / 100, 3, 1]);
+    assert.equal((await put(o.no, { lack: y.id, have: 0, total: rest.total })).status, 400); // the last item: cancel instead
+    assert.equal((await put(o.no, { status: "done", total: rest.total })).status, 200);
+    assert.equal((await put(o.no, { lack: y.id, have: 1, total: rest.total })).status, 409); // paid
+    // What stayed goes back on the shelf when the order is cancelled.
+    await admin.go("PUT", "/api/admin/products/" + x.id, { ...x, stock: null });
+    const { order: p } = await c.go("POST", "/api/orders", { items: [{ id: x.id, qty: 3 }] });
+    assert.equal((await put(p.no, { lack: x.id, have: 2, total: p.total })).status, 200);
+    await put(p.no, { status: "cancelled" });
+    assert.equal(await stockOf(x.id), 2);
+    await admin.go("PUT", "/api/admin/products/" + x.id, { ...x, stock: null });
+  });
   await test("admin password guessing is locked", async () => {
     const rs = [];
     for (let i = 0; i < 6; i++) rs.push((await guest.go("POST", "/api/admin/login", { password: "no" + i })).status);

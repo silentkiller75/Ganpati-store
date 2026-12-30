@@ -56,6 +56,7 @@ const UPGRADES = [
   `ALTER TABLE users ADD COLUMN extra REAL NOT NULL DEFAULT 0`, // money received that hasn't covered a whole order yet
   `ALTER TABLE products ADD COLUMN fam TEXT NOT NULL DEFAULT ''`, // the same in every size of one product, '' = only one size
   `ALTER TABLE products ADD COLUMN front INTEGER NOT NULL DEFAULT 0`, // above 0 = the owner put it at the top of the home page, smallest number first
+  `ALTER TABLE orders ADD COLUMN lacks TEXT NOT NULL DEFAULT '[]'`, // what the owner took out because the shop didn't have it: [{ id, name, size, qty }]
   // "Money received" and "Paid" became one tick. Safe to run again: nothing sets paid any more.
   `UPDATE orders SET status = 'done' WHERE paid = 1 AND status NOT IN ('done', 'cancelled')`,
 ];
@@ -264,10 +265,10 @@ const forShoppers = (d) => ({ ...d, shop: { ...d.shop, ...closedNow(d.shop), bes
 
 // Seconds left in which the customer may still change this order. Confirmed money ends it at once.
 const editFor = (o, shop) => (shop.edit_on && o.status === "new" && !o.paid && !o.noted ? Math.max(0, o.created + shop.edit_minutes * 60 - now()) : 0);
-const orderOut = (shop) => (o) => ({ ...o, items: JSON.parse(o.items), status: STATUSES.includes(o.status) ? o.status : "new", editFor: editFor(o, shop) });
+const orderOut = (shop) => (o) => ({ ...o, items: JSON.parse(o.items), lacks: JSON.parse(o.lacks), status: STATUSES.includes(o.status) ? o.status : "new", editFor: editFor(o, shop) });
 const TAKE = `UPDATE products SET stock = stock - (SELECT json_extract(value,'$.qty') FROM json_each(?1) WHERE json_extract(value,'$.id') = products.id)
   WHERE stock IS NOT NULL AND id IN (SELECT json_extract(value,'$.id') FROM json_each(?1))`;
-const ORDER = "no, items, total, fee, note, status, address, pay, paid, noted, edited, created", PAGE = 20;
+const ORDER = "no, items, total, fee, note, status, address, pay, paid, noted, edited, created, lacks", PAGE = 20;
 const OPEN = `status NOT IN ('done', 'cancelled')`;
 // What a customer still owes. Every order counts, however they said they would pay, until the owner marks it paid; less money received that is left over.
 const owes = (who, but = "") => `((SELECT COALESCE(SUM(total), 0) FROM orders WHERE user_id = ${who} AND ${OPEN} ${but})
@@ -335,6 +336,29 @@ async function readOrder(env, u, body, held = new Map(), no = 0, was = 0) {
     if (n + total > u.khata_limit) throw new Fail(409, `This is more than your udhaar limit. You have ₹${Math.max(0, Math.floor(u.khata_limit - n))} left. Remove something, or pay the shop some of your hisab first.`);
   }
   return { items, json: JSON.stringify(items), total, fee, note, address, shop };
+}
+
+// Someone ordered a thing the shop doesn't have. It leaves the order, or only as many stay as there are (have), the total
+// follows, and the store shows it as out of stock. total is the one on the owner's screen, as the customer may just have changed the order.
+async function takeOut(env, no, id, have, total) {
+  const o = await env.DB.prepare(`SELECT status, items, lacks, total, fee FROM orders WHERE no = ?`).bind(no).first();
+  if (!o) throw new Fail(404, "Order not found.");
+  if (o.status !== "new") throw new Fail(409, `This order is ${o.status === "done" ? "paid" : "cancelled"}, so it can't be changed.`);
+  const items = JSON.parse(o.items), item = items.find((i) => i.id === id);
+  if (!item || o.total !== total) throw new Fail(409, "This order was just changed. Look at it again.");
+  if (!Number.isInteger(have) || have < 0 || have >= item.qty) throw new Fail(400, "Choose how many you have.");
+  // The ones that stay come off a shelf that is now counted, so cancelling the order puts them back.
+  const next = items.flatMap((i) => (i !== item ? [i] : have ? [{ ...i, qty: have, counted: true }] : []));
+  if (!next.length) throw new Fail(400, "Nothing else is in this order. Cancel the order instead.");
+  const lacks = JSON.parse(o.lacks), was = lacks.find((l) => l.id === id), qty = item.qty - have;
+  if (was) was.qty += qty; else lacks.push({ id, name: item.name, size: item.size, qty });
+  const sum = Math.round((next.reduce((s, i) => s + i.price * i.qty, 0) + o.fee) * 100) / 100, json = JSON.stringify(next);
+  const [r] = await env.DB.batch([
+    env.DB.prepare(`UPDATE orders SET items = ?1, total = ?2, lacks = ?3 WHERE no = ?4 AND status = 'new' AND items = ?5 AND total = ?6`).bind(json, sum, JSON.stringify(lacks), no, o.items, o.total),
+    env.DB.prepare(`UPDATE products SET stock = 0 WHERE id = ?1 AND EXISTS (SELECT 1 FROM orders WHERE no = ?2 AND items = ?3)`).bind(id, no, json),
+  ]);
+  if (!r.meta.changes) throw new Fail(409, "This order was just changed. Look at it again.");
+  return { items: next, total: sum, lacks };
 }
 
 const routes = {
@@ -443,14 +467,14 @@ const routes = {
     if (twin) return twin;
     if (!res[1].results.length) throw new Fail(409, u.verified ? "Your order could not be placed. Reload the page and try again." : `Your first order is waiting. Send it to the shop on WhatsApp from ${u.phone}. You can order again once the shop has checked your number.`);
     if (JSON.parse(o.shop.best).length < 8) ctx?.waitUntil(findBest(env.DB)); // a new shop fills its list at once
-    const order = { no: res[1].results[0].no, items: o.items, total: o.total, fee: o.fee, note: o.note, status: "new", address: o.address, pay: "cod", paid: 0, noted: 0, edited: 0, created };
+    const order = { no: res[1].results[0].no, items: o.items, total: o.total, fee: o.fee, note: o.note, status: "new", address: o.address, pay: "cod", paid: 0, noted: 0, edited: 0, created, lacks: [] };
     ctx?.waitUntil(alertOwner(env, url.origin));
     return reply({ order: { ...order, editFor: editFor(order, o.shop) } });
   },
   // A customer may change an order for a short time after placing it, at today's prices.
   "PUT /api/orders/:id": async ({ req, env, body, id, url, ctx }) => {
     const u = await needUser(req, env), no = Number(id);
-    const old = await env.DB.prepare(`SELECT items, total, pay, status, paid, noted, created FROM orders WHERE no = ? AND user_id = ?`).bind(no, u.id).first();
+    const old = await env.DB.prepare(`SELECT items, total, pay, status, paid, noted, created, lacks FROM orders WHERE no = ? AND user_id = ?`).bind(no, u.id).first();
     if (!old) throw new Fail(404, "Order not found.");
     await limit(env.DB, "edit:" + u.id, 30, 3600);
     const was = JSON.parse(old.items), o = await readOrder(env, u, body, new Map(was.filter((i) => i.counted !== false).map((i) => [i.id, i.qty])), no, old.total);
@@ -466,7 +490,7 @@ const routes = {
       env.DB.prepare(`UPDATE orders AS o SET items = ?5, total = ?4, note = ?6, address = ?7, edited = ?8, fee = ?9 WHERE no = ?1 AND status = ?2 AND ${still}`).bind(...same, o.json, o.note, o.address, edited, o.fee),
     ]);
     if (!res[2].meta.changes) throw new Fail(409, "This order can't be changed any more. Please message the shop.");
-    const order = { no, items: o.items, total: o.total, fee: o.fee, note: o.note, status: "new", address: o.address, pay: old.pay, paid: 0, noted: 0, edited, created: old.created };
+    const order = { no, items: o.items, total: o.total, fee: o.fee, note: o.note, status: "new", address: o.address, pay: old.pay, paid: 0, noted: 0, edited, created: old.created, lacks: JSON.parse(old.lacks) };
     ctx?.waitUntil(alertOwner(env, url.origin));
     return reply({ order: { ...order, editFor: editFor(order, o.shop) } });
   },
@@ -782,7 +806,7 @@ const routes = {
     if (day("from")) { const t = day("from") * DAY - IST; add("o.no >= (SELECT no FROM orders WHERE created >= ? ORDER BY created LIMIT 1) - 50 AND +o.created >= ?", t, t); }
     if (day("to")) { const t = day("to") * DAY - IST; add("o.no <= (SELECT no FROM orders WHERE created < ? ORDER BY created DESC LIMIT 1) + 50 AND +o.created < ?", t, t); }
     if (extra) add(extra.replace(/^AND /, ""));
-    const all = where.join(" AND "), list = env.DB.prepare(`SELECT o.no, o.name, o.phone, o.items, o.total, o.fee, o.note, o.status, o.address, o.pay, o.paid, o.noted, o.edited, o.created, COALESCE(u.khata_link, '') AS khata_link, COALESCE(u.verified, 0) AS verified, COALESCE(u.blocked, 0) AS blocked
+    const all = where.join(" AND "), list = env.DB.prepare(`SELECT o.no, o.name, o.phone, o.items, o.total, o.fee, o.note, o.status, o.address, o.pay, o.paid, o.noted, o.edited, o.created, o.lacks, COALESCE(u.khata_link, '') AS khata_link, COALESCE(u.verified, 0) AS verified, COALESCE(u.blocked, 0) AS blocked
       FROM orders o LEFT JOIN users u ON u.id = o.user_id ${all || before ? "WHERE" : ""} ${[all, before ? "o.no < ?" : ""].filter(Boolean).join(" AND ")} ORDER BY o.no DESC LIMIT 50`).bind(...given, ...(before ? [before] : []));
     if (before) return reply({ orders: (await list.all()).results.map(orderOut(shop)) }); // older pages need no totals
     const [sold, r, found] = await env.DB.batch([
@@ -797,6 +821,7 @@ const routes = {
       if (!r.meta.changes) throw new Fail(404, "That customer no longer has an account.");
       return reply({ ok: true });
     }
+    if ("lack" in body) return reply(await takeOut(env, no, String(body.lack), body.have, body.total));
     // The total on the owner's screen. If the customer has just changed the order, the owner must look again.
     const saw = typeof body.total === "number" ? body.total : null, changed = new Fail(409, "This order was just changed. Look at it again.");
     if (!STATUSES.includes(body.status)) throw new Fail(400, "Unknown status.");
