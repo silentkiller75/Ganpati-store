@@ -54,6 +54,8 @@ const UPGRADES = [
   `CREATE INDEX IF NOT EXISTS ledger_due ON ledger (user_id) WHERE kind = 'add' AND state = 0`,
   `ALTER TABLE orders ADD COLUMN paid_by INTEGER`, // the 'paid' row that covered this udhaar order
   `ALTER TABLE users ADD COLUMN extra REAL NOT NULL DEFAULT 0`, // money received that hasn't covered a whole order yet
+  // "Money received" and "Paid" became one tick. Safe to run again: nothing sets paid any more.
+  `UPDATE orders SET status = 'done' WHERE paid = 1 AND status NOT IN ('done', 'cancelled')`,
 ];
 // Counts the changes, so adding one above is enough for every existing database to get it.
 const SCHEMA = "u" + UPGRADES.length;
@@ -256,8 +258,8 @@ const TAKE = `UPDATE products SET stock = stock - (SELECT json_extract(value,'$.
   WHERE stock IS NOT NULL AND id IN (SELECT json_extract(value,'$.id') FROM json_each(?1))`;
 const ORDER = "no, items, total, fee, note, status, address, pay, paid, noted, edited, created", PAGE = 20;
 const OPEN = `status NOT IN ('done', 'cancelled')`;
-// What a customer still owes on udhaar: orders and other amounts not paid, less money received that is left over.
-const owes = (who, but = "") => `((SELECT COALESCE(SUM(total), 0) FROM orders WHERE user_id = ${who} AND pay = 'khata' AND ${OPEN} ${but})
+// What a customer still owes. Every order counts, however they said they would pay, until the owner marks it paid; less money received that is left over.
+const owes = (who, but = "") => `((SELECT COALESCE(SUM(total), 0) FROM orders WHERE user_id = ${who} AND ${OPEN} ${but})
   + (SELECT COALESCE(SUM(amount), 0) FROM ledger WHERE user_id = ${who} AND kind = 'add' AND state = 0) - (SELECT extra FROM users WHERE id = ${who}))`;
 // ?2 is the customer. Blocked customers can't order. Until the owner has checked a customer's number, they can
 // have only one order waiting. Udhaar stops at the customer's limit.
@@ -272,7 +274,7 @@ const putBack = (db, also = "") => db.prepare(`UPDATE products SET stock = stock
   WHERE stock IS NOT NULL AND id IN (SELECT json_extract(i.value,'$.id') FROM orders o, json_each(o.items) i WHERE o.no = ?1 AND ${TAKEN} AND o.status = ?2 ${also})`);
 // ---- hisab: one customer's udhaar ----
 // Everything not paid yet, oldest first. ?1 is the customer.
-const DUE = `SELECT 'order' AS kind, no AS id, total AS amount, created, items, '' AS note FROM orders WHERE user_id = ?1 AND pay = 'khata' AND ${OPEN}
+const DUE = `SELECT 'order' AS kind, no AS id, total AS amount, created, items, '' AS note FROM orders WHERE user_id = ?1 AND ${OPEN}
   UNION ALL SELECT 'add', id, amount, created, NULL, note FROM ledger WHERE user_id = ?1 AND kind = 'add' AND state = 0`;
 async function hisab(db, id) {
   const [due, paid, who] = await db.batch([
@@ -664,7 +666,7 @@ const routes = {
   // Everyone who owes something, has money left over, or may buy on udhaar. till: count only what was bought before that day.
   "GET /api/admin/khata": async ({ env, url }) => {
     const till = Number(url.searchParams.get("till")) || 0, before = till ? till * DAY - IST : Number.MAX_SAFE_INTEGER;
-    const r = await env.DB.prepare(`WITH d AS (SELECT user_id, total AS amount, created FROM orders WHERE pay = 'khata' AND ${OPEN} AND created < ?1
+    const r = await env.DB.prepare(`WITH d AS (SELECT user_id, total AS amount, created FROM orders WHERE ${OPEN} AND created < ?1
         UNION ALL SELECT user_id, amount, created FROM ledger WHERE kind = 'add' AND state = 0 AND created < ?1),
       s AS (SELECT user_id, SUM(amount) AS due, COUNT(*) AS n, MIN(created) AS since FROM d GROUP BY user_id)
       SELECT u.id, u.name, u.phone, ROUND(COALESCE(s.due, 0) - u.extra, 2) AS owes, COALESCE(s.n, 0) AS n, s.since FROM users u LEFT JOIN s ON s.user_id = u.id
@@ -672,8 +674,8 @@ const routes = {
     return reply({ people: r.results });
   },
   "GET /api/admin/khata/:id": async ({ env, id }) => reply(await hisab(env.DB, id)),
-  // Writes down an old or counter purchase, or money received. Money covers the oldest entries first. Orders from today are
-  // left for the owner to tick, because they may still have to be delivered; the money for them waits in users.extra.
+  // Writes down an old or counter purchase, or money received. Money covers the oldest entries first;
+  // what doesn't cover a whole one waits in users.extra.
   "POST /api/admin/khata": async ({ env, body }) => {
     const db = env.DB, who = String(body.user || ""), amount = amountOf(body.amount), note = text(body.note, 100, "Note"), key = String(body.key || "");
     if (!["add", "paid"].includes(body.kind)) throw new Fail(400, "Unknown entry.");
@@ -684,15 +686,14 @@ const routes = {
     const line = db.prepare(`INSERT INTO ledger (user_id, kind, amount, note, created, key) SELECT id, ?2, ?3, ?4, ?5, ?6 FROM users WHERE id = ?1`).bind(who, body.kind, amount, note, created, key);
     const mine = `(SELECT id FROM ledger WHERE key = ?2)`;
     // Which entries the money covers: running totals, oldest first.
-    const covered = (kind) => `SELECT id FROM (SELECT kind, id, SUM(amount) OVER (ORDER BY created, kind, id) AS upto FROM (${DUE}) WHERE kind = 'add' OR created < ?3)
+    const covered = (kind) => `SELECT id FROM (SELECT kind, id, SUM(amount) OVER (ORDER BY created, kind, id) AS upto FROM (${DUE}))
       WHERE kind = '${kind}' AND upto <= (SELECT extra FROM users WHERE id = ?1) + 0.001`;
-    const start = today() * DAY - IST, all = [who, key, start];
     try {
       await db.batch(body.kind === "add" ? [line] : [line,
         db.prepare(`UPDATE users SET extra = ROUND(extra + ?2, 2) WHERE id = ?1`).bind(who, amount),
         // First only marked, so that both lists are worked out from the same unpaid entries.
-        db.prepare(`UPDATE ledger SET paid_by = ${mine} WHERE user_id = ?1 AND id IN (${covered("add")})`).bind(...all),
-        db.prepare(`UPDATE orders SET paid_by = ${mine} WHERE user_id = ?1 AND no IN (${covered("order")})`).bind(...all),
+        db.prepare(`UPDATE ledger SET paid_by = ${mine} WHERE user_id = ?1 AND id IN (${covered("add")})`).bind(who, key),
+        db.prepare(`UPDATE orders SET paid_by = ${mine} WHERE user_id = ?1 AND no IN (${covered("order")})`).bind(who, key),
         db.prepare(`UPDATE users SET extra = ROUND(extra - (SELECT COALESCE(SUM(total), 0) FROM orders WHERE user_id = ?1 AND paid_by = ${mine}) - (SELECT COALESCE(SUM(amount), 0) FROM ledger WHERE user_id = ?1 AND paid_by = ${mine}), 2) WHERE id = ?1`).bind(who, key),
         db.prepare(`UPDATE orders SET status = 'done' WHERE user_id = ?1 AND paid_by = ${mine}`).bind(who, key),
         db.prepare(`UPDATE ledger SET state = 1 WHERE user_id = ?1 AND paid_by = ${mine}`).bind(who, key),
@@ -741,11 +742,10 @@ const routes = {
     const all = where.join(" AND "), list = env.DB.prepare(`SELECT o.no, o.name, o.phone, o.items, o.total, o.fee, o.note, o.status, o.address, o.pay, o.paid, o.noted, o.edited, o.created, COALESCE(u.khata_link, '') AS khata_link, COALESCE(u.verified, 0) AS verified, COALESCE(u.blocked, 0) AS blocked
       FROM orders o LEFT JOIN users u ON u.id = o.user_id ${all || before ? "WHERE" : ""} ${[all, before ? "o.no < ?" : ""].filter(Boolean).join(" AND ")} ORDER BY o.no DESC LIMIT 50`).bind(...given, ...(before ? [before] : []));
     if (before) return reply({ orders: (await list.all()).results.map(orderOut(shop)) }); // older pages need no totals
-    const counted = all && !(open && where.length === 1); // the plain lists have their totals already
-    const [sum, sold, r, found] = await env.DB.batch([env.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN paid = 0 THEN total END), 0) AS owed FROM orders WHERE ${OPEN}`),
-      env.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(total), 0) AS sales FROM orders WHERE created >= ? AND status <> 'cancelled'`).bind(today() * DAY - IST),
-      ...(url.searchParams.has("sum") ? [] : [list]), ...(counted ? [env.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN o.status <> 'cancelled' THEN o.total END), 0) AS total, COUNT(CASE WHEN o.status = 'cancelled' THEN 1 END) AS cancelled FROM orders o WHERE ${all}`).bind(...given)] : [])]);
-    return reply({ orders: (r?.results || []).map(orderOut(shop)), open: sum.results[0], found: found?.results[0] || { n: 0, total: 0, cancelled: 0 }, today: sold.results[0], resting: resting(shop) });
+    const [sold, r, found] = await env.DB.batch([
+      env.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(total), 0) AS sales, COALESCE(SUM(CASE WHEN status = 'done' THEN total END), 0) AS paid FROM orders WHERE created >= ? AND status <> 'cancelled'`).bind(today() * DAY - IST),
+      ...(url.searchParams.has("sum") ? [] : [list]), ...(all ? [env.DB.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(CASE WHEN o.status <> 'cancelled' THEN o.total END), 0) AS total, COUNT(CASE WHEN o.status = 'cancelled' THEN 1 END) AS cancelled FROM orders o WHERE ${all}`).bind(...given)] : [])]);
+    return reply({ orders: (r?.results || []).map(orderOut(shop)), found: found?.results[0] || { n: 0, total: 0, cancelled: 0 }, today: sold.results[0], resting: resting(shop) });
   },
   "PUT /api/admin/orders/:id": async ({ env, body, id }) => {
     const no = Number(id);
@@ -756,27 +756,16 @@ const routes = {
     }
     // The total on the owner's screen. If the customer has just changed the order, the owner must look again.
     const saw = typeof body.total === "number" ? body.total : null, changed = new Fail(409, "This order was just changed. Look at it again.");
-    for (const k of ["paid", "noted"]) if (k in body) {
-      const r = await env.DB.prepare(`UPDATE orders SET ${k} = ?1 WHERE no = ?2 AND (?3 IS NULL OR total = ?3)`).bind(body[k] ? 1 : 0, no, saw).run();
-      if (!r.meta.changes) throw changed;
-      return reply({ ok: true });
-    }
-    // Delivered, but not paid as agreed: the order goes into the customer's hisab.
-    if (body.khata) {
-      const r = await env.DB.prepare(`UPDATE orders SET pay = 'khata' WHERE no = ?1 AND ${OPEN} AND paid = 0 AND (?2 IS NULL OR total = ?2) AND user_id IN (SELECT id FROM users)`).bind(no, saw).run();
-      if (!r.meta.changes) throw changed;
-      return reply({ ok: true });
-    }
     if (!STATUSES.includes(body.status)) throw new Fail(400, "Unknown status.");
-    const o = await env.DB.prepare(`SELECT status, pay, user_id, total, created, paid_by FROM orders WHERE no = ?`).bind(no).first();
+    const o = await env.DB.prepare(`SELECT status, user_id, total, created, paid_by FROM orders WHERE no = ?`).bind(no).first();
     if (!o) throw new Fail(404, "Order not found.");
     if (o.status === "cancelled") throw new Fail(409, "This order was cancelled.");
     if (o.status === body.status) return reply({ ok: true });
     // Money in the hisab that has covered no order yet pays for this one, if it is enough for everything up to here.
     let from = null;
-    if (body.status === "done" && o.pay === "khata") {
+    if (body.status === "done") {
       const h = await env.DB.prepare(`SELECT extra, (SELECT SUM(amount) FROM (${DUE}) WHERE created <= ?2) AS due, (SELECT MAX(id) FROM ledger WHERE user_id = ?1 AND kind = 'paid' AND state = 0) AS last FROM users WHERE id = ?1`).bind(o.user_id, o.created).first();
-      if (h?.extra > 0 && h.extra + 0.001 < h.due) throw new Fail(409, `They have already given ₹${h.extra} towards their hisab. Write the rest in Udhaar, not here.`);
+      if (h?.extra > 0 && h.extra + 0.001 < h.due) throw new Fail(409, `They have already given ₹${h.extra} towards their hisab. Write the rest under Money received in Udhaar.`);
       if (h?.extra > 0) from = h.last;
     }
     const same = `EXISTS (SELECT 1 FROM orders WHERE no = ?2 AND status = ?3 AND total = ?1)`, move = (sign) => env.DB.prepare(`UPDATE users SET extra = ROUND(extra ${sign} ?1, 2) WHERE id = ?4 AND ${same}`).bind(o.total, no, o.status, o.user_id);

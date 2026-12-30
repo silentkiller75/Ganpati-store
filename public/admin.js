@@ -2,7 +2,7 @@
 // The server checks the admin login on every request; nothing here is what keeps others out.
 {
   const view = $("view");
-  let data = null, tab = "orders", orders = [], picked = new Set(), find = "", inCategory = "", only = "", editing = null, latest = null, people = [], show = "", seek = "", open = { n: 0, owed: 0 }, found = { n: 0, total: 0, cancelled: 0 }, sold = { n: 0, sales: 0 }, stopReport = null, reportAgain = null, edits = new Map();
+  let data = null, tab = "orders", orders = [], picked = new Set(), find = "", inCategory = "", only = "", editing = null, latest = null, people = [], seek = "", found = { n: 0, total: 0, cancelled: 0 }, sold = { n: 0, sales: 0, paid: 0 }, stopReport = null, reportAgain = null, edits = new Map();
   const cat = (id) => data.categories.find((c) => c.id === id)?.name || "";
   const percent = (p) => Math.round(((p.mrp - p.price) / p.mrp) * 100);
   const discounted = (mrp, off) => (off > 0 ? Math.min(mrp, Math.max(1, Math.round((mrp * (100 - off)) / 100))) : mrp);
@@ -134,7 +134,7 @@
     const lines = [["Order", "Date", "Time", "Name", "Phone", "Items", "Delivery charge", "Total", "Payment", "Status", "Deliver to", "Note"], ...all.reverse().map((o) => {
       const d = new Date(o.created * 1000), z = { timeZone: "Asia/Kolkata" };
       return [o.no, d.toLocaleDateString("en-CA", z), d.toLocaleTimeString("en-GB", { ...z, hour: "2-digit", minute: "2-digit" }), o.name, o.phone, o.items.map((i) => `${i.name}${i.size ? ` ${i.size}` : ""} x ${i.qty}`).join("; "), o.fee, o.total,
-        PAYS[o.pay], o.status === "new" ? (o.paid ? "Money received, not delivered" : "Not paid") : STATUS[o.status], o.address === "" ? "Collects" : o.address, o.note];
+        PAYS[o.pay], PAID[o.status], o.address === "" ? "Collects" : o.address, o.note];
     })];
     download(`ganpati-orders-${label}.csv`, ["\ufeff" + lines.map((l) => l.map(cell).join(",")).join("\r\n")], "text/csv");
   };
@@ -150,18 +150,18 @@
   const busy = () => $("o-list")?.contains(document.activeElement) && document.activeElement.matches("input");
 
   // ---- choosing days: shared by the orders list and the sales report. A day is its number since 1970, by the Indian clock. ----
-  const PERIODS = { today: "Today", week: "Last 7 days", days30: "Last 30 days", month: "This month", last: "Last month", dates: "Choose dates" };
+  const PERIODS = { today: "Today", yesterday: "Yesterday", week: "Last 7 days", days30: "Last 30 days", month: "This month", last: "Last month", dates: "Choose dates" };
   const TIMES = { morning: "Morning, 6 to 12", afternoon: "Afternoon, 12 to 5", evening: "Evening, 5 to 9", night: "Night, 9 to 6" };
   const PAYS = { cod: "Cash", upi: "UPI", khata: "Udhaar" };
   const dayNo = () => Math.floor((Date.now() / 1000 + 19800) / 86400);
   const iso = (d) => new Date(d * 864e5).toISOString().slice(0, 10);
   const span = ({ period, from, to }) => {
     const t = dayNo(), d = new Date(t * 864e5), month = (n) => Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + n, 1) / 864e5;
-    return { today: [t, t + 1], week: [t - 6, t + 1], days30: [t - 29, t + 1], month: [month(0), t + 1], last: [month(-1), month(0)], dates: [Date.parse(from) / 864e5, Date.parse(to) / 864e5 + 1] }[period];
+    return { today: [t, t + 1], yesterday: [t - 1, t], week: [t - 6, t + 1], days30: [t - 29, t + 1], month: [month(0), t + 1], last: [month(-1), month(0)], dates: [Date.parse(from) / 864e5, Date.parse(to) / 864e5 + 1] }[period];
   };
-  const anyOrder = { period: "", from: "", to: "", time: "", pay: "" };
+  const anyOrder = { period: "", from: "", to: "", time: "", pay: "", show: "" }, todays = { ...anyOrder, period: "today" }; // the orders list opens on today
   const kept = new Map(); // answers for the sales report
-  let look = { ...anyOrder }, reportLook = { ...anyOrder, period: "week" };
+  let look = { ...todays }, reportLook = { ...anyOrder, period: "week" };
 
   const login = (error = "") => {
     leaveReport();
@@ -189,8 +189,8 @@
   };
   const leaveReport = () => { stopReport?.(); stopReport = reportAgain = null; };
   const body = (html) => { leaveReport(); $("a-body").innerHTML = html; };
-  // How many orders still wait, on the Orders button.
-  const drawOpen = () => { const b = view.querySelector('.a-tabs [data-v="orders"]'); if (b) b.innerHTML = `Orders${open.n ? ` <span class="a-n">${open.n}<span class="sr"> not paid</span></span>` : ""}`; };
+  // How many orders came today, on the Orders button.
+  const drawOpen = () => { const b = view.querySelector('.a-tabs [data-v="orders"]'); if (b) b.innerHTML = `Orders${sold.n ? ` <span class="a-n">${sold.n}<span class="sr"> today</span></span>` : ""}`; };
 
   const screens = {
     async orders() {
@@ -244,17 +244,17 @@
         excel: (filter, label) => run(() => excel(filter, label), "Made. Look in your Downloads."),
         keep: (l) => { reportLook = l; },
         onRefresh: (fn) => { reportAgain = fn; },
-        showOrders: (l) => { look = { ...l }; show = ""; seek = ""; tab = "orders"; frame(); scrollTo(0, 0); },
+        showOrders: (l) => { look = { ...anyOrder, ...l }; seek = ""; tab = "orders"; frame(); scrollTo(0, 0); },
       }, reportLook);
     },
     async khata() {
-      body(`<p class="sub">Every customer's unpaid udhaar is added up here. Tap a name to see the hisab, send it on WhatsApp or write down money received. New people: tick “Udhaar” in Customers first.</p>
+      body(`<p class="sub">Every order goes here by itself and stays until it is paid. Tap a name to see the hisab, send it on WhatsApp or write down money received.</p>
         <div class="a-tabs" role="group" aria-label="Count up to">${[["", "Till today"], ["1", `Till ${lastDay()}`]].map(([k, v]) => `<button type="button" data-a="till" data-v="${k}" aria-pressed="${tillLast === !!k}">${v}</button>`).join("")}<input id="k-find" type="search" placeholder="Find by name or number" aria-label="Find a customer"></div>
         <dl class="stats" id="k-stats"></dl><ul class="a-rows a-owing" id="k-rows"><li class="sub">Loading</li></ul>`);
       await loadOwing();
     },
     async customers() {
-      body(`<p class="sub">Tick “Udhaar” for people you give credit to. Only they can choose it when ordering. “Blocked” stops someone from ordering; their account and orders stay. “Has the app” shows once they open the installed app and are logged in.</p><div class="a-tools two"><input id="p-find" type="search" placeholder="Find by name or number" aria-label="Find a customer"></div><ul class="a-rows a-people" id="p-rows"></ul><button type="button" class="btn" id="p-more" data-a="more-people" hidden>Show more customers</button>`);
+      body(`<p class="sub">Every order that isn't paid is counted in the Udhaar tab. Tick “Udhaar” to let someone also choose it when ordering. “Blocked” stops someone from ordering; their account and orders stay. “Has the app” shows once they open the installed app and are logged in.</p><div class="a-tools two"><input id="p-find" type="search" placeholder="Find by name or number" aria-label="Find a customer"></div><ul class="a-rows a-people" id="p-rows"></ul><button type="button" class="btn" id="p-more" data-a="more-people" hidden>Show more customers</button>`);
       await findPeople("");
     },
   };
@@ -276,7 +276,7 @@
   const drawOwing = () => {
     const q = $("k-find").value.trim().toLowerCase(), list = owing.filter((u) => u.name.toLowerCase().includes(q) || u.phone.includes(q)), who = owing.filter((u) => u.owes > 0), when = sent();
     $("k-stats").innerHTML = [["Total udhaar", rupees(who.reduce((s, u) => s + u.owes, 0))], ["People who owe", who.length]].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
-    $("k-rows").innerHTML = list.map((u) => `<li><button type="button" data-a="hisab" data-id="${u.id}"><span><b>${esc(u.name)}</b><span class="size">${u.phone}${u.n ? ` · ${u.n} unpaid since ${onDay(u.since)}` : ""}${when[u.id] ? ` · <span class="ok">Hisab sent ${onDay(when[u.id])}</span>` : ""}</span></span><b class="k-sum">${u.owes < 0 ? `<span class="size">Advance</span> ${rupees(-u.owes)}` : rupees(u.owes)}</b></button></li>`).join("") || `<li class="sub">${q ? "Nobody matches." : "No udhaar yet. Tick “Udhaar” for a customer in Customers, or tap “Put in udhaar” on an order."}</li>`;
+    $("k-rows").innerHTML = list.map((u) => `<li><button type="button" data-a="hisab" data-id="${u.id}"><span><b>${esc(u.name)}</b><span class="size">${u.phone}${u.n ? ` · ${u.n} unpaid since ${onDay(u.since)}` : ""}${when[u.id] ? ` · <span class="ok">Hisab sent ${onDay(when[u.id])}</span>` : ""}</span></span><b class="k-sum">${u.owes < 0 ? `<span class="size">Advance</span> ${rupees(-u.owes)}` : rupees(u.owes)}</b></button></li>`).join("") || `<li class="sub">${q ? "Nobody matches." : "Nobody owes you anything. To add an old notebook amount, tick “Udhaar” for that customer in Customers first."}</li>`;
   };
   // The unpaid entries up to the chosen day, by month.
   const adding = (h) => {
@@ -306,12 +306,11 @@
   };
   // Saves one entry, or takes one back, and shows the new hisab. A failed try keeps its key, so trying again can't save it twice.
   const changeHisab = async (fn, words) => {
-    const said = $("k-said"), mine = hisab, was = hisab.due.filter((d) => d.kind === "order").length, buttons = [...$("edit").querySelectorAll("button")];
+    const said = $("k-said"), mine = hisab, buttons = [...$("edit").querySelectorAll("button")];
     buttons.forEach((b) => { b.disabled = true; });
     try {
       const h = await fn();
       kept.clear(); loadOwing();
-      if (h.due.filter((d) => d.kind === "order").length !== was) api("GET", "/admin/orders?sum").then((r) => { open = r.open; drawOpen(); }).catch(() => {});
       if (mine === hisab) { hisab = h; drawHisab(words(h)); $("edit").scrollTop = 0; }
     } catch (e) {
       if (e.status === 401) { data = null; login(); } else if (mine === hisab) { said.className = "error"; said.textContent = e.message; $("edit").scrollTop = 0; buttons.forEach((b) => { b.disabled = false; }); }
@@ -341,28 +340,29 @@
   // ---- orders ----
   const waTo = (phone, words) => `https://wa.me/91${phone}?text=${encodeURIComponent(words).replace(/'/g, "%27")}`;
   const updateText = (o) => {
-    const money = rupees(o.total), what = { new: `we have received your ${o.edited ? "changed " : ""}order ${o.no} for ${money}.`, done: `your order ${o.no} is delivered and paid. Thank you for shopping with us!`, cancelled: `your order ${o.no} has been cancelled.` }[o.status];
-    const ask = o.pay === "upi" && !o.paid && o.status !== "cancelled" && data.shop.upi ? ` Please pay ${money} by UPI to ${data.shop.upi} and send the screenshot here.` : "";
+    const money = rupees(o.total), what = { new: `we have received your ${o.edited ? "changed " : ""}order ${o.no} for ${money}.`, done: `we have received ${money} for order ${o.no}. Thank you for shopping with us!`, cancelled: `your order ${o.no} has been cancelled.` }[o.status];
+    const ask = o.pay === "upi" && o.status === "new" && data.shop.upi ? ` Please pay ${money} by UPI to ${data.shop.upi} and send the screenshot here.` : "";
     return `Hello ${o.name}, ${what}${ask}\n- Ganpati Mart`;
   };
-  const orderRow = (o) => `<li class="order" data-no="${o.no}"><div class="order-top"><h2>Order ${o.no}</h2><span class="status ${o.status}">${STATUS[o.status]}</span></div>
+  const PAID = { ...STATUS, new: "Not paid" };
+  const orderRow = (o) => `<li class="order" data-no="${o.no}"><div class="order-top"><h2>Order ${o.no}</h2><span class="status ${o.status}">${PAID[o.status]}</span></div>
     <p>${esc(o.name)}${o.phone ? `, <a href="tel:+91${o.phone}">${o.phone}</a>${o.verified ? ` <span class="ok">Number checked</span>` : ""}${o.blocked ? ` <span class="low">Blocked</span>` : ""}` : ""}</p><p class="sub">${when(o.created)}</p>
     ${o.phone && !o.verified && o.status === "new" ? `<div class="notice"><p><b>Check the number before packing.</b> Open the chat. If this order is there, the number is really theirs. If the chat is empty, the number is wrong or fake.</p><div class="a-jobs"><a class="btn" href="https://wa.me/91${o.phone}" target="_blank" rel="noopener">Open chat</a><button type="button" class="btn main" data-a="verify">Number matches</button></div></div>` : ""}
     ${o.edited ? `<p class="notice"><b>Changed by the customer</b> on ${when(o.edited)}. Use this list, not the first WhatsApp message.</p>` : ""}${Date.now() < o.until ? `<p class="notice">The customer can change this until ${clock(o.until)}. Pack it after that.</p>` : ""}
     <ul>${o.items.map((i) => `<li><span>${esc(i.name)} <span class="size">${esc(i.size)} × ${i.qty}</span></span><b>${rupees(i.price * i.qty)}</b></li>`).join("")}</ul>
     ${o.note ? `<p class="notice">${esc(o.note)}</p>` : ""}${feeLine(o.fee)}<p class="total"><span>Total</span><b>${rupees(o.total)}</b></p>${howLines(o)}
-    ${o.pay === "upi" ? (o.status === "cancelled" ? (o.paid ? `<p class="notice">They had paid. Return ${rupees(o.total)} by UPI.</p>` : "") : o.status === "done" ? "" : `<label class="a-tick"><input type="checkbox" data-o="paid" ${o.paid ? "checked" : ""}>Money received in my UPI app</label>`) : ""}
-    ${o.pay === "khata" && (o.status !== "cancelled" || o.noted) ? (o.status === "cancelled" ? `<p class="notice">This was written in Khatabook. Remove ${rupees(o.total)} there.</p>` : `<label class="a-tick"><input type="checkbox" data-o="noted" ${o.noted ? "checked" : ""}>Written in Khatabook</label>`) : ""}
-    ${o.status === "cancelled" ? "" : `<label class="a-tick paid"><input type="checkbox" data-o="done" ${o.status === "done" ? "checked" : ""}>Paid (delivered and money received)</label>`}
-    ${o.phone || o.status === "new" ? `<div class="a-jobs">${o.phone ? `<a class="btn" href="${waTo(o.phone, updateText(o))}" target="_blank" rel="noopener">Send update</a>` : ""}${o.pay === "khata" && !o.noted && o.status !== "cancelled" ? `<button type="button" class="btn" data-a="khata-copy">Copy for Khatabook</button>` : ""}${/^https:/.test(o.khata_link) ? `<a class="btn" href="${esc(o.khata_link)}" target="_blank" rel="noopener">Open Khatabook</a>` : ""}${o.status === "new" && o.phone && o.pay !== "khata" && !o.paid ? `<button type="button" class="btn" data-a="to-khata">Put in udhaar</button>` : ""}${o.status === "new" ? `<button type="button" class="btn danger" data-a="cancel-order">Cancel order</button>` : ""}</div>` : ""}</li>`;
+    ${o.pay === "upi" && o.status === "cancelled" ? `<p class="notice">If they already paid by UPI, return ${rupees(o.total)}.</p>` : ""}
+    ${o.status === "cancelled" ? "" : `<label class="a-tick paid"><input type="checkbox" data-o="done" ${o.status === "done" ? "checked" : ""}>Paid</label>`}
+    ${o.phone || o.status === "new" ? `<div class="a-jobs">${o.phone ? `<a class="btn" href="${waTo(o.phone, updateText(o))}" target="_blank" rel="noopener">Send update</a>` : ""}${/^https:/.test(o.khata_link) ? `<a class="btn" href="${esc(o.khata_link)}" target="_blank" rel="noopener">Open Khatabook</a>` : ""}${o.status === "new" ? `<button type="button" class="btn danger" data-a="cancel-order">Cancel order</button>` : ""}</div>` : ""}</li>`;
   const openBar = () => data.shop.closed ? `<div class="a-bar shut"><span class="dot"></span><b>Shop is closed. No new orders.</b><button type="button" class="btn main" data-a="open">Open the shop</button></div>`
     : data.resting ? `<div class="a-bar shut"><span class="dot"></span><b>Closed for now. Opens by itself at ${data.times.from}.</b><span class="sub">Change the times in Shop details.</span></div>`
     : `<div class="a-bar"><span class="dot"></span><b>Shop is open${data.times ? ` until ${data.times.to}` : ""}</b><input id="a-closed" maxlength="120" placeholder="Message, like: Opens at 7 am" aria-label="Message to show while closed"><button type="button" class="btn" data-a="shut">Close the shop</button></div>`;
   const select = (id, label, any, options, now) => `<select id="${id}" aria-label="${label}"><option value="">${any}</option>${Object.entries(options).map(([k, v]) => `<option value="${k}" ${k === now ? "selected" : ""}>${v}</option>`).join("")}</select>`;
   const dateBox = (k, label) => `<label>${label}<input type="date" id="o-${k}" value="${look[k]}" max="${iso(dayNo())}"></label>`;
-  const filtered = () => !!(look.period || look.time || look.pay || seek.trim());
+  const filtered = () => !!(look.period !== "today" || look.time || look.pay || look.show || seek.trim());
   const more = () => orders.length > 0 && orders.length % 50 === 0;
-  const drawFilters = () => { $("o-filters").innerHTML = `${select("o-period", "Day", "Any day", PERIODS, look.period)}${look.period === "dates" ? dateBox("from", "From") + dateBox("to", "To") : ""}${select("o-time", "Order time", "Any time", TIMES, look.time)}${select("o-pay", "Payment", "All payments", PAYS, look.pay)}`; };
+  const drawFilters = () => { $("o-filters").innerHTML = `${select("o-period", "Day", "Any day", PERIODS, look.period)}${look.period === "dates" ? dateBox("from", "From") + dateBox("to", "To") : ""}${select("o-time", "Order time", "Any time", TIMES, look.time)}${select("o-pay", "Payment", "All payments", PAYS, look.pay)}${select("o-show", "Paid or not", "Paid and not paid", { open: "Not paid" }, look.show)}`;
+    view.querySelectorAll('[data-a="day"]').forEach((b) => b.setAttribute("aria-pressed", b.dataset.v === look.period)); };
   const drawSound = () => { $("a-sound").innerHTML = `<button type="button" class="btn" data-a="sound">${soundOn() ? "Turn sound off" : "Turn on new order sound"}</button><span class="sub">${soundOn() ? "Rings for new orders while this page stays open." : "Off. Tap to hear a ring for each new order."}</span>`; };
   // Draws the page once, then only the parts that change, so typing and choosing are never interrupted.
   const drawOrders = () => {
@@ -370,27 +370,25 @@
       body(`<div id="o-top"></div><div class="a-bar" id="a-alerts"></div><details class="a-more"><summary>Sound and order settings</summary><div class="a-bar" id="a-alerts-on"></div><div class="a-bar" id="a-sound"></div>
         <div class="a-bar"><label class="a-tick"><input type="checkbox" id="a-edits" ${data.shop.edit_on ? "checked" : ""}>Customers can change an order for</label><input id="a-minutes" type="number" min="1" max="1440" step="1" inputmode="numeric" value="${data.shop.edit_minutes}" aria-label="Minutes"><span>minutes after placing it</span></div></details>
         <dl class="stats" id="o-stats"></dl>
-        <div class="a-tabs" role="group" aria-label="Which orders">${[["", "All orders"], ["open", "Not paid yet"]].map(([k, v]) => `<button type="button" data-a="show" data-v="${k}">${v}</button>`).join("")}<input id="o-find" type="search" value="${esc(seek)}" enterkeyhint="search" placeholder="Number, name or phone, then Enter" aria-label="Find an order"></div>
+        <div class="a-tabs" role="group" aria-label="Which orders">${[["today", "Today"], ["yesterday", "Yesterday"], ["", "All days"]].map(([k, v]) => `<button type="button" data-a="day" data-v="${k}">${v}</button>`).join("")}<input id="o-find" type="search" value="${esc(seek)}" enterkeyhint="search" placeholder="Number, name or phone, then Enter" aria-label="Find an order"></div>
         <div class="o-filters" id="o-filters"></div><div id="o-list"></div>`);
       drawFilters(); drawSound(); drawAlerts();
     }
-    const khata = orders.filter((o) => o.pay === "khata" && !o.noted && o.status !== "cancelled").length;
     const due = (orders.length || filtered()) && Date.now() / 1000 - data.backupAt > 30 * 86400;
     if (document.activeElement?.id !== "a-closed") $("o-top").innerHTML = `${due ? `<div class="notice a-refill"><p><b>${backupLast()}</b> Save one each month, so you never lose your orders and customers.</p><button type="button" class="btn" data-a="backup">Download backup</button></div>` : ""}${openBar()}`;
-    $("o-stats").innerHTML = [["Sales today", rupees(sold.sales)], ["Orders today", sold.n], ["Still to collect", rupees(open.owed)], ["Orders not paid", open.n]].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
-    view.querySelectorAll('[data-a="show"]').forEach((b) => b.setAttribute("aria-pressed", b.dataset.v === show));
-    $("o-list").innerHTML = `${filtered() ? `<div class="a-bar"><b role="status">${found.n ? `${found.n} ${found.n === 1 ? "order" : "orders"}${found.cancelled ? ` (${found.cancelled} cancelled)` : ""}, ${rupees(found.total)}` : "No order matches."}</b><button type="button" class="btn" data-a="unfilter">Clear filters</button></div>` : orders.length ? "" : `<p class="sub">${show ? "Everything is paid." : "No orders yet. They appear here as customers place them."}</p>`}${khata ? `<p class="sub">${khata} to write in Khatabook.</p>` : ""}<ul class="orders">${orders.map(orderRow).join("")}</ul>
+    $("o-stats").innerHTML = [["Sales today", rupees(sold.sales)], ["Orders today", sold.n], ["Paid today", rupees(sold.paid)], ["In udhaar today", rupees(sold.sales - sold.paid)]].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
+    $("o-list").innerHTML = `${filtered() ? `<div class="a-bar"><b role="status">${found.n ? `${found.n} ${found.n === 1 ? "order" : "orders"}${found.cancelled ? ` (${found.cancelled} cancelled)` : ""}, ${rupees(found.total)}` : "No order matches."}</b><button type="button" class="btn" data-a="unfilter">Clear filters</button></div>` : orders.length ? "" : `<p class="sub">No orders today yet. For older ones, tap Yesterday or All days.</p>`}<ul class="orders">${orders.map(orderRow).join("")}</ul>
       ${more() ? `<button type="button" class="btn" data-a="older">Show older orders</button>` : ""}`;
     drawOpen();
   };
   const timed = (list) => list.map((o) => ({ ...o, until: Date.now() + o.editFor * 1000 }));
   const listing = () => {
     const [from, to] = look.period ? span(look) : [];
-    return `/admin/orders?show=${show}&q=${encodeURIComponent(seek.trim())}&time=${look.time}&pay=${look.pay}${from < to ? `&from=${from}&to=${to}` : ""}`;
+    return `/admin/orders?show=${look.show}&q=${encodeURIComponent(seek.trim())}&time=${look.time}&pay=${look.pay}${from < to ? `&from=${from}&to=${to}` : ""}`;
   };
   const refreshOrders = async () => {
     const want = listing(), r = await run(() => api("GET", want));
-    if (r && tab === "orders" && want === listing() && $("a-body")) { orders = timed(r.orders); ({ open, found, today: sold } = r); data.resting = r.resting; drawOrders(); }
+    if (r && tab === "orders" && want === listing() && $("a-body")) { orders = timed(r.orders); ({ found, today: sold } = r); data.resting = r.resting; drawOrders(); }
   };
   // New and changed orders are noticed by check() above. This only keeps the times and the open sign right.
   setInterval(() => {
@@ -642,8 +640,8 @@
     logout: async () => { await run(() => api("POST", "/admin/logout", {})); data = null; login(); },
     "more-people": () => findPeople($("p-find").value, people.length),
     refill: () => { find = ""; inCategory = ""; only = "low"; tab = "products"; frame(); },
-    show: (b) => { show = b.dataset.v; refreshOrders(); },
-    unfilter: () => { look = { ...anyOrder }; seek = $("o-find").value = ""; drawFilters(); refreshOrders(); },
+    day: (b) => { look.period = b.dataset.v; drawFilters(); refreshOrders(); },
+    unfilter: () => { look = { ...todays }; seek = $("o-find").value = ""; drawFilters(); refreshOrders(); },
     verify: async (b) => { const no = b.closest("[data-no]").dataset.no; if (await run(() => api("PUT", "/admin/orders/" + no, { verified: true }), "Number checked. You won't be asked again for this customer.")) refreshOrders(); },
     "cancel-order": async (b) => {
       if (!sure(b, "Tap again to cancel")) return;
@@ -671,7 +669,6 @@
       }
       drawSound();
     },
-    "khata-copy": async (b) => { const o = orders.find((x) => x.no === +b.closest("[data-no]").dataset.no), words = `${o.name} ${o.phone}, ${rupees(o.total)}, order ${o.no}`; message(await copy(words) ? "Copied. Paste it in Khatabook." : words); },
     till: (b) => { tillLast = !!b.dataset.v; view.querySelectorAll('[data-a="till"]').forEach((x) => x.setAttribute("aria-pressed", x === b)); loadOwing(); },
     hisab: async (b) => {
       const h = await run(() => api("GET", "/admin/khata/" + b.dataset.id));
@@ -681,13 +678,6 @@
     },
     "hisab-sent": () => { try { localStorage.setItem("ganpati-hisab", JSON.stringify({ ...sent(), [hisab.id]: Math.floor(Date.now() / 1000) })); } catch {} drawOwing(); },
     "hisab-undo": (b) => { if (sure(b, "Tap again")) changeHisab(() => api("PUT", "/admin/khata/" + b.dataset.id, {}), () => "Taken back."); },
-    "to-khata": async (b) => {
-      if (!sure(b, "Tap again to put in udhaar")) return;
-      const o = orders.find((x) => x.no === +b.closest("[data-no]").dataset.no);
-      kept.clear();
-      await run(() => api("PUT", "/admin/orders/" + o.no, { khata: true, total: o.total }), `Order ${o.no} is in ${o.name}'s hisab`);
-      refreshOrders();
-    },
     pin: async (b) => {
       const li = b.closest("[data-id]"), u = people.find((x) => x.id === li.dataset.id), out = li.querySelector(".pin");
       if (!sure(b, "Tap again to change PIN")) { out.hidden = false; out.textContent = "Do this only if they messaged you from their own number. Anyone else asking could be trying to see their orders."; return; }
@@ -714,6 +704,8 @@
     "cat-nophoto": (b) => saveCat(b.closest("[data-id]").dataset.id, { image: "" }),
   };
   const setOpen = async (open) => { const note = open ? "" : $("a-closed").value; if (await run(async () => { await api("PUT", "/admin/open", { open, note }); await reload(); }, open ? "The shop is open" : "The shop is closed")) drawOrders(); };
+  // A search looks through every day; clearing it goes back to today.
+  const findOrder = (q) => { seek = q; look.period = q.trim() ? "" : "today"; drawFilters(); refreshOrders(); };
   let typing;
   const saveCat = async (id, change) => {
     const c = data.categories.find((x) => x.id === id);
@@ -725,7 +717,7 @@
     const t = e.target;
     if (t.id === "p-find") { clearTimeout(typing); typing = setTimeout(() => findPeople(t.value), 300); }
     if (t.id === "k-find") drawOwing();
-    if (t.id === "o-find" && !t.value && seek) { seek = ""; refreshOrders(); }
+    if (t.id === "o-find" && !t.value && seek) findOrder("");
     if (t.id === "a-find") { find = t.value; clearTimeout(typing); typing = setTimeout(rows, 150); }
     if (t.id === "e-mrp" || t.id === "e-off") { const m = Number($("e-mrp").value); if (m > 0) $("e-price").value = discounted(m, Number($("e-off").value)); }
     if (t.id === "e-price") { const m = Number($("e-mrp").value), n = Number(t.value); if (m > 0 && n > 0 && n <= m) $("e-off").value = percent({ mrp: m, price: n }); }
@@ -738,7 +730,7 @@
       else { $("a-edits").checked = !!data.shop.edit_on; $("a-minutes").value = data.shop.edit_minutes; }
     }
     // Searching old orders reads many rows, so it waits for Enter.
-    else if (t.id === "o-find") { if (seek !== t.value) { seek = t.value; refreshOrders(); } }
+    else if (t.id === "o-find") { if (seek !== t.value) findOrder(t.value); }
     else if (t.closest("#o-filters")) {
       look[t.id.slice(2)] = t.value;
       if (t.id === "o-period") {
@@ -757,16 +749,10 @@
       const no = +t.closest("[data-no]").dataset.no, status = t.checked ? "done" : "new";
       kept.clear();
       if (await run(() => api("PUT", "/admin/orders/" + no, { status, total: orders.find((x) => x.no === no).total }), t.checked ? `Order ${no} is paid` : `Order ${no} is not paid`)) {
-        const r = await run(() => api("GET", "/admin/orders?sum")); // only the new amount to collect
-        if (r) open = r.open;
+        const r = await run(() => api("GET", "/admin/orders?sum")); // only today's amounts
+        if (r) sold = r.today;
         orders.find((x) => x.no === no).status = status;
       } else refreshOrders();
-      if (tab === "orders") drawOrders();
-    } else if (t.type === "checkbox" && t.dataset.o) {
-      const o = orders.find((x) => x.no === +t.closest("[data-no]").dataset.no), k = t.dataset.o;
-      kept.clear();
-      if (await run(() => api("PUT", "/admin/orders/" + o.no, { [k]: t.checked, total: o.total }), `Order ${o.no} saved`)) o[k] = t.checked ? 1 : 0;
-      else refreshOrders();
       if (tab === "orders") drawOrders();
     } else if (t.dataset.c === "name") { if (t.value.trim()) saveCat(t.closest("[data-id]").dataset.id, { name: t.value }); else screens.categories(); }
     else if (t.dataset.c === "photo" && t.files[0]) { const file = t.files[0]; openCatPhoto(data.categories.find((c) => c.id === t.closest("[data-id]").dataset.id), file); t.value = ""; }
@@ -780,7 +766,7 @@
     } else if (id === "k-paid" || id === "k-add") {
       const kind = id.slice(2), amount = $(kind === "add" ? "k-amount" : "k-got").value, entry = { user: hisab.id, key: hisab.key, kind, amount };
       if (kind === "add") { entry.note = $("k-note").value; entry.day = Date.parse($("k-day").value) / 864e5; }
-      changeHisab(() => api("POST", "/admin/khata", entry), (h) => (kind === "add" ? "Added." : `${rupees(Number(amount))} received.${h.owes > 0 ? ` ${rupees(h.owes)} is left.` : h.due.length ? " Today's order stays in Orders until you tick Paid." : ""}`));
+      changeHisab(() => api("POST", "/admin/khata", entry), (h) => (kind === "add" ? "Added." : `${rupees(Number(amount))} received.${h.owes > 0 ? ` ${rupees(h.owes)} is left.` : ""}`));
     } else if (id === "new-cat") {
       if (await run(async () => { await api("POST", "/admin/categories", { name: $("c-name").value }); await reload(); }, "Category added. It shows in the store once it has a product.")) screens.categories();
     } else if (id === "shop-form") {

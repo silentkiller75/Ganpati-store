@@ -135,14 +135,12 @@ try {
     assert.ok(now.edited);
     assert.equal((await a.go("PUT", at, { items: [{ id, qty: 1 }] })).status, 404);
     assert.equal((await b.go("PUT", at, { items: [], note: "nothing" })).status, 400);
-    // Off, confirmed money and Paid each lock it.
+    // Switched off and Paid each lock it.
     const locked = async () => assert.equal((await b.go("PUT", at, { items: [{ id, qty: 1 }] })).status, 409);
     assert.equal((await b.go("PUT", "/api/admin/edits", { on: true, minutes: 9 })).status, 401);
     assert.equal((await admin.go("PUT", "/api/admin/edits", { on: true, minutes: 0 })).status, 400);
     await admin.go("PUT", "/api/admin/edits", { on: false, minutes: 10 }); await locked();
     await admin.go("PUT", "/api/admin/edits", { on: true, minutes: 10 });
-    await admin.go("PUT", "/api/admin/orders/" + order.no, { paid: true }); await locked();
-    await admin.go("PUT", "/api/admin/orders/" + order.no, { paid: false });
     await admin.go("PUT", "/api/admin/orders/" + order.no, { status: "done" }); await locked();
     assert.equal(await stockOf(id) + now.items[0].qty, 5);
   });
@@ -150,10 +148,9 @@ try {
     const id = P[8].id, { order } = await b.go("POST", "/api/orders", { items: [{ id, qty: 1 }] }), at = "/api/admin/orders/" + order.no;
     await admin.go("PUT", "/api/admin/products/" + id, { ...(await admin.go("GET", "/api/admin/all")).products.find((p) => p.id === id), stock: 50 });
     const { order: now } = await b.go("PUT", "/api/orders/" + order.no, { items: [{ id, qty: 9 }] });
-    for (const x of [{ paid: true }, { noted: true }, { status: "done" }]) assert.equal((await admin.go("PUT", at, { ...x, total: order.total })).status, 409);
+    assert.equal((await admin.go("PUT", at, { status: "done", total: order.total })).status, 409);
     const seen = (await admin.go("GET", "/api/admin/orders")).orders.find((o) => o.no === order.no);
-    assert.deepEqual([seen.paid, seen.noted, seen.status], [0, 0, "new"]);
-    assert.equal((await admin.go("PUT", at, { paid: true, total: now.total })).status, 200);
+    assert.equal(seen.status, "new");
     assert.equal((await admin.go("PUT", at, { status: "done", total: now.total })).status, 200);
   });
   await test("a price that changed since the cart was shown stops the order", async () => {
@@ -201,11 +198,12 @@ try {
     assert.equal(r.status, 200);
     assert.ok(r.order.total > 5000);
   });
-  await test("unpaid list and amount to collect", async () => {
+  await test("unpaid list, and what was paid today", async () => {
     const all = (await admin.go("GET", "/api/admin/orders")).orders, r = await admin.go("GET", "/api/admin/orders?show=open"), want = all.filter((o) => o.status === "new");
     assert.deepEqual(r.orders.map((o) => o.no), want.map((o) => o.no));
-    assert.equal(r.open.n, want.length);
-    assert.equal(Math.round(r.open.owed), Math.round(want.reduce((s, o) => s + o.total, 0)));
+    assert.equal(r.found.n, want.length);
+    const sum = (list) => Math.round(list.reduce((s, o) => s + o.total, 0)), live = all.filter((o) => o.status !== "cancelled");
+    assert.deepEqual([r.today.n, Math.round(r.today.sales), Math.round(r.today.paid)], [live.length, sum(live), sum(live.filter((o) => o.status === "done"))]);
     assert.equal((await admin.go("PUT", "/api/admin/orders/" + no, { status: "packed" })).status, 400);
   });
   await test("pictures: only WebP or JPEG, then served", async () => {
@@ -282,8 +280,8 @@ try {
     assert.equal((await guest.go("GET", "/api/shop")).shop.upi, true);
     const paid = await a.go("POST", "/api/orders", { items, pay: "upi" });
     assert.equal(paid.upi, "shop@okaxis");
-    await admin.go("PUT", "/api/admin/orders/" + paid.order.no, { paid: true });
-    assert.equal((await a.go("GET", "/api/orders")).orders[0].paid, 1);
+    await admin.go("PUT", "/api/admin/orders/" + paid.order.no, { status: "done", total: paid.order.total });
+    assert.equal((await a.go("GET", "/api/orders")).orders[0].status, "done");
     assert.equal((await a.go("POST", "/api/orders", { items, pay: "khata" })).status, 403);
     assert.equal((await a.go("POST", "/api/orders", { items, pay: "free" })).status, 400);
     const { customers } = await admin.go("GET", "/api/admin/customers?q=asha");
@@ -308,8 +306,10 @@ try {
     const no = rs.find((r) => r.status === 200).order.no;
     assert.match((await d.go("PUT", "/api/orders/" + no, { items: [{ id: item.id, qty: 2 }], pay: "khata" })).error, /udhaar limit/);
     assert.equal((await d.go("PUT", "/api/orders/" + no, { items, pay: "khata", note: "same amount" })).status, 200);
-    assert.equal((await d.go("POST", "/api/orders", { items, pay: "cod" })).status, 200);
-    await admin.go("PUT", "/api/admin/orders/" + no, { status: "done" }); // paid, so there is room again
+    const cash = (await d.go("POST", "/api/orders", { items, pay: "cod" })).order; // cash has no limit, but it counts until it is paid
+    await admin.go("PUT", "/api/admin/orders/" + no, { status: "done" });
+    assert.equal((await d.go("POST", "/api/orders", { items, pay: "khata" })).status, 409);
+    await admin.go("PUT", "/api/admin/orders/" + cash.no, { status: "done" });
     assert.equal((await d.go("POST", "/api/orders", { items, pay: "khata" })).status, 200);
     // Saving other things about the customer keeps the limit.
     await admin.go("PUT", at + id, { khata: true, khata_link: "" });
@@ -351,21 +351,22 @@ try {
     assert.deepEqual([r.owes, r.extra, r.due.length, r.due[0].note], [250 + p, 50, 3, "Milk"]);
     const tick = (status, no = o.no) => admin.go("PUT", "/api/admin/orders/" + no, { status, total: o.total });
     assert.match((await tick("done")).error, /already given ₹50/);
-    // Paying all of it clears the rest, but today's order stays until the owner ticks it, as it may not be delivered yet.
+    // Paying the rest clears everything, the order too, so nothing is left to tick.
     r = await post("paid", 250 + p);
-    assert.deepEqual([r.owes, r.extra, r.due.map((d) => d.id)], [0, p, [o.no]]);
-    assert.equal((await tick("done")).status, 200);
-    assert.deepEqual([(await see()).owes, (await see()).extra], [0, 0]);
-    // Unticking brings the order back, and its money too.
+    assert.deepEqual([r.owes, r.extra, r.due.length], [0, 0, 0]);
+    assert.equal((await h.go("GET", "/api/orders")).orders[0].status, "done");
+    // Unticking brings the order back, and its money too. Ticking it uses that money again.
     await tick("new");
     assert.deepEqual([(await see()).owes, (await see()).extra], [0, p]);
     await tick("done");
+    assert.deepEqual([(await see()).owes, (await see()).extra], [0, 0]);
     // An advance is kept, and the customer sees the same numbers.
     r = await post("paid", 30);
     assert.deepEqual([r.owes, r.extra], [-30, 30]);
     const own = await h.go("GET", "/api/khata");
     assert.deepEqual([own.owes, own.paid.length, own.id, own.phone], [-30, 3, undefined, undefined]);
-    assert.equal((await b.go("GET", "/api/khata")).due.length, 0);
+    const other = (await b.go("GET", "/api/khata")).due.map((d) => d.id), his = (await b.go("GET", "/api/orders")).orders.map((x) => x.no); // only their own
+    assert.ok(other.length && other.every((x) => his.includes(x)));
     assert.equal((await guest.go("GET", "/api/khata")).status, 401);
     // Taking payments back, newest first, ends where it began.
     const [p3, p2, p1] = r.paid.map((x) => x.id);
@@ -377,10 +378,8 @@ try {
     assert.equal((await h.go("GET", "/api/orders")).orders[0].status, "new");
     r = await admin.go("PUT", at + "/" + r.due.find((d) => d.note === "Counter").id, {});
     assert.equal(r.owes, 300 + p);
-    // A cash order that was not paid goes into the hisab.
+    // A cash order is in the hisab by itself.
     const c = (await h.go("POST", "/api/orders", { items })).order;
-    assert.equal((await admin.go("PUT", "/api/admin/orders/" + c.no, { khata: true, total: c.total + 1 })).status, 409);
-    assert.equal((await admin.go("PUT", "/api/admin/orders/" + c.no, { khata: true, total: c.total })).status, 200);
     assert.equal((await see()).owes, 300 + 2 * p);
     // Without a hisab payment, ticking an order still just clears that order. Cancelling does too.
     await tick("done"); await tick("cancelled", c.no);

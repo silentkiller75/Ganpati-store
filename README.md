@@ -26,7 +26,7 @@ Later pushes to the branch you connected go live by themselves. They never overw
 - **Forgotten PIN**: the customer messages you from their own number, and you make a new PIN under **Customers**.
 - **Stock**: leave empty if you don't count it. Online orders lower the count, counter sales don't.
 - **Low stock** shows at the top of admin for counted products with 5 or fewer left.
-- **Paid**: tick it on an order when it is delivered *and* you have the money. Customers can't cancel orders or delete accounts; only you can cancel an order.
+- **Paid**: tick it on an order when you have the money. Until then the order counts in the customer's hisab, in the **Udhaar** tab, by itself. **Orders** opens on today; tap **Yesterday** or **All days** for older ones. Customers can't cancel orders or delete accounts; only you can cancel an order.
 - **Changing orders**: customers can change an order for 10 minutes. Change the time or switch it off under **Orders**. It locks once you confirm money.
 - **Closing the shop**: the button under **Orders** stops new orders and shows customers your message. To open and close by the clock, fill **Take orders from** and **Until** in **Shop details**.
 - **Order alerts**: tap **Turn on order alerts** under **Orders** on each phone or computer that should get them. They arrive even when admin is closed.
@@ -35,9 +35,9 @@ Later pushes to the branch you connected go live by themselves. They never overw
 - **New order sound**: turn it on under **Orders**, **Sound and order settings**, each time you open admin, and keep that page open. It checks every 20 seconds.
 - **UPI in advance**: the customer gets a QR code with the amount. The site can't see your bank, so check your UPI app
   and tick **Money received** yourself.
-- **Udhaar**: tick it for a customer under **Customers**. The **Udhaar** tab adds up what each customer owes: unpaid udhaar
-  orders, and old notebook or counter amounts you add. **Money received** pays the oldest entries first; what is left over waits for
-  the next ones. **Send hisab** opens WhatsApp with the whole list. On a cash order that wasn't paid, tap **Put in udhaar**.
+- **Udhaar**: tick it under **Customers** to let someone choose it when ordering. The **Udhaar** tab adds up what each customer owes: every
+  order that isn't paid, and old notebook or counter amounts you add. **Money received** pays the oldest entries first; what is left over waits for
+  the next ones. **Send hisab** opens WhatsApp with the whole list.
   Khatabook has no way for other software to connect, so if you also use it, copy each order there yourself.
 - **App**: customers can install the store from **Account** or the bottom of the store page. It updates by itself.
 - **Udhaar limit**: set the most a customer may owe under **Customers**. It counts everything unpaid in the **Udhaar** tab, not what is already in Khatabook.
