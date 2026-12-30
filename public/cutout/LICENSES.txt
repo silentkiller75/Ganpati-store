@@ -6,6 +6,12 @@ model.onnx
   Apache License 2.0, printed below.
   Changed: the weights are stored as 16-bit numbers to halve the file, and only the first output is kept.
 
+touch.onnx
+  MagicTouch (interactive segmenter) from MediaPipe by Google: https://github.com/google-ai-edge/mediapipe
+  Taken from https://storage.googleapis.com/mediapipe-models/interactive_segmenter/magic_touch/float32/1/magic_touch.tflite
+  Apache License 2.0, printed below.
+  Changed: converted from TensorFlow Lite to ONNX; the weights are the same.
+
 ort.js, ort.wasm
   onnxruntime-web 1.18.0 by Microsoft: https://github.com/microsoft/onnxruntime
   (dist/ort.wasm-core.min.js and dist/ort-wasm-simd.wasm from npm, renamed, not changed.)

@@ -400,7 +400,9 @@
     const as = (type) => new Promise((ok) => c.toBlob(ok, type, quality)), webp = await as("image/webp");
     return webp?.type === "image/webp" ? webp : await as("image/jpeg");
   };
-  const opened = async (file, max = 700) => {
+  const SIZE = 1000; // of a photo; the small copies are SMALL
+  const SMALL = 400;
+  const opened = async (file, max = SIZE) => {
     const url = URL.createObjectURL(file), img = new Image();
     try {
       img.src = url;
@@ -410,7 +412,7 @@
   };
   // The small copy that the store's pages show.
   const addSmall = async (id, big) => {
-    const c = scaled(big, 340);
+    const c = scaled(big, SMALL);
     for (const quality of [0.75, 0.55, 0.35]) {
       const blob = await packed(c, quality), data = await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(blob); });
       if (data.length < 40000 || quality < 0.5) return api("PUT", "/admin/thumbs/" + id, { data });
@@ -430,7 +432,7 @@
     if (missing.length) space = (await api("GET", "/admin/thumbs")).size;
   };
 
-  // ---- background removal, by cutout/worker.js in this browser. Its files (5 MB) load when the first photo is added. ----
+  // ---- background removal, by cutout/worker.js in this browser. Its files (about 11 MB) load when the first photo is added. ----
   let cutter = null, resting = 0, onLoad = null, line = Promise.resolve();
   const stopCutter = () => { cutter?.terminate(); cutter = null; };
   // Gives the product cut out, or null if that didn't work. One photo at a time; one that is no longer wanted is skipped.
@@ -438,7 +440,7 @@
     clearTimeout(resting);
     let timer = 0;
     const end = (done, stop) => { clearTimeout(timer); if (stop) stopCutter(); else resting = setTimeout(stopCutter, 120000); ok(done); }; // it holds much memory, so not for long
-    const patience = () => { clearTimeout(timer); timer = setTimeout(() => end(null, true), 40000); };
+    const patience = () => { clearTimeout(timer); timer = setTimeout(() => end(null, true), 60000); };
     try {
       cutter ||= new Worker("cutout/worker.js");
       cutter.onerror = () => end(null, true);
@@ -447,32 +449,68 @@
       cutter.postMessage(big.getContext("2d").getImageData(0, 0, big.width, big.height));
     } catch { end(null, true); }
   })));
-  // Lifts a photo taken in poor light, so that its brightest parts come close to white. Colours keep their balance.
-  const brighten = ({ data: d }) => {
-    const count = new Uint32Array(256);
-    let n = 0, top = 255;
-    for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200) { count[Math.max(d[i], d[i + 1], d[i + 2])]++; n++; }
-    for (let seen = 0; top > 1 && (seen += count[top]) < n * 0.02;) top--;
-    const k = Math.min(1.3, 250 / top);
-    if (k > 1.02) for (let i = 0; i < d.length; i++) if (i % 4 < 3) d[i] *= k;
+  // The brightness around each spot, counting only the product itself.
+  const blurred = (rgb, d, w, h, reach) => {
+    let light = new Float32Array(w * h), mass = new Float32Array(w * h);
+    for (let i = 0; i < light.length; i++) { mass[i] = d[i * 4 + 3] / 255; light[i] = (0.3 * rgb[i * 4] + 0.59 * rgb[i * 4 + 1] + 0.11 * rgb[i * 4 + 2]) * mass[i]; }
+    const along = (from, count, lines, step, jump) => {
+      const to = new Float32Array(from.length);
+      for (let l = 0; l < lines; l++) { let sum = 0; for (let k = -reach; k < count; k++) { if (k + reach < count) sum += from[l * jump + (k + reach) * step]; if (k - reach - 1 >= 0) sum -= from[l * jump + (k - reach - 1) * step]; if (k >= 0) to[l * jump + k * step] = sum; } }
+      return to;
+    };
+    for (let round = 0; round < 2; round++) [light, mass] = [light, mass].map((a) => along(along(a, w, h, 1, w), h, w, w, 1));
+    return light.map((v, i) => v / Math.max(1e-3, mass[i]));
   };
-  // The product standing on a white square like in a studio, with a soft shadow under it and the same margin for all.
-  const onWhite = (cut) => {
-    brighten(cut);
-    const from = document.createElement("canvas"), c = document.createElement("canvas"), k = (700 * 0.84) / Math.max(cut.width, cut.height), w = cut.width * k, h = cut.height * k, x = (700 - w) / 2, y = (700 - h) / 2 - 10;
-    from.width = cut.width; from.height = cut.height; from.getContext("2d").putImageData(cut, 0, 0);
-    c.width = c.height = 700;
-    const g = c.getContext("2d"), foot = Math.max(1, Math.round(cut.height * 0.08));
-    g.imageSmoothingQuality = "high";
-    g.fillStyle = "#fff"; g.fillRect(0, 0, 700, 700);
-    // The shadow has the shape of the product's foot, pressed flat: wide and faint, then narrow and dark where it touches
-    // the ground. It is drawn far outside the picture, so only its blur lands inside (Safari has no blur filter).
-    for (const [dark, blur, wide, tall, down] of [[0.32, 60, 1.04, 30, 8], [0.42, 28, 1, 16, 2], [0.6, 10, 0.96, 7, -1]]) {
-      g.shadowColor = `rgba(20,24,28,${dark})`; g.shadowBlur = blur; g.shadowOffsetX = 2000;
-      g.drawImage(from, 0, cut.height - foot, cut.width, foot, x - 2000 - (w * (wide - 1)) / 2, y + h - tall / 2 + down, w * wide, tall);
+  // What a photo studio would do, gently: true whites, more depth, crisp print, and light that falls from the upper right.
+  const develop = (g, w, h, paper) => {
+    const photo = g.getImageData(0, 0, w, h), d = photo.data, count = new Uint32Array(256), gain = [1, 1, 1];
+    // White paper that looks yellow in the photo tells the colour of the lamp. A blue sheet is just blue.
+    if (paper && paper[0] > paper[2] - 12 && Math.max(...paper) > 120 && Math.min(...paper) > Math.max(...paper) * 0.72) { const mean = (paper[0] + paper[1] + paper[2]) / 3; paper.forEach((v, c) => { gain[c] = 1 + (mean / v - 1) * 0.8; }); }
+    let n = 0, low = 0, high = 255;
+    for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200) { count[Math.max(d[i], d[i + 1], d[i + 2])]++; n++; }
+    for (let seen = 0; low < 60 && (seen += count[low]) < n * 0.01;) low++;
+    for (let seen = 0; high > 100 && (seen += count[high]) < n * 0.02;) high--;
+    // Plain paper behind the product shows how bright the photo is, so a dark red cup isn't mistaken for a badly lit one.
+    if (paper) high = Math.max(high, Math.min(250, Math.max(...paper) * 1.02));
+    low *= 0.35;
+    const k = Math.min(1.45, 250 / (high - low)), lift = Math.min(1, Math.max(0.78, high / 250)); // dark photos also get lighter middle tones
+    const tone = Float32Array.from({ length: 256 }, (_, v) => { const t = Math.min(1, Math.max(0, ((v - low) * k) / 255)) ** lift; return 255 * (t + 0.05 * t * (1 - t) * (2 * t - 1)); });
+    const soft = new Float32Array(d.length);
+    for (let i = 0; i < d.length; i += 4) {
+      const x = (i / 4) % w, y = Math.floor(i / 4 / w), light = 1.05 - 0.1 * (0.65 * (1 - x / w) + 0.35 * (y / h));
+      const r = tone[Math.min(255, Math.round(d[i] * gain[0]))], a = tone[Math.min(255, Math.round(d[i + 1] * gain[1]))], b = tone[Math.min(255, Math.round(d[i + 2] * gain[2]))], grey = 0.3 * r + 0.59 * a + 0.11 * b;
+      soft[i] = (grey + (r - grey) * 1.02) * light; soft[i + 1] = (grey + (a - grey) * 1.02) * light; soft[i + 2] = (grey + (b - grey) * 1.02) * light;
     }
+    // Brings out folds, print and texture: each spot is compared with the wider area around it.
+    const area = blurred(soft, d, w, h, Math.round(w / 28));
+    for (let i = 0; i < d.length; i += 4) { const more = Math.max(-16, Math.min(16, 0.22 * (0.3 * soft[i] + 0.59 * soft[i + 1] + 0.11 * soft[i + 2] - area[i / 4]))); soft[i] += more; soft[i + 1] += more; soft[i + 2] += more; }
+    for (let i = 0; i < d.length; i += 4) {
+      const x = (i / 4) % w, inner = x > 0 && x < w - 1 && i >= w * 4 && i < d.length - w * 4 && d[i - 1] > 250 && d[i + 7] > 250 && d[i - w * 4 + 3] > 250 && d[i + w * 4 + 3] > 250;
+      for (let c = 0; c < 3; c++) { const p = i + c, v = soft[p]; d[p] = inner ? v + Math.max(-22, Math.min(22, 0.6 * (4 * v - soft[p - 4] - soft[p + 4] - soft[p - w * 4] - soft[p + w * 4]) / 2)) : v; }
+    }
+    g.putImageData(photo, 0, 0);
+  };
+  // The product standing upright on a white square, with a soft shadow and the same margin for all.
+  const onWhite = ({ photo, tilt, box: [x0, y0, x1, y1], paper }) => {
+    const raw = document.createElement("canvas"), from = document.createElement("canvas"), c = document.createElement("canvas"), k = (SIZE * 0.88) / Math.max(x1 - x0, y1 - y0);
+    const w = from.width = Math.ceil((x1 - x0) * k) + 2, h = from.height = Math.ceil((y1 - y0) * k) + 2, x = (SIZE - w) / 2, y = (SIZE - h) / 2 - 6, z = SIZE / 700, f = from.getContext("2d"), g = c.getContext("2d");
+    raw.width = photo.width; raw.height = photo.height; raw.getContext("2d").putImageData(photo, 0, 0);
+    f.imageSmoothingQuality = "high";
+    f.setTransform(k, 0, 0, k, 1 - x0 * k, 1 - y0 * k); f.rotate(-tilt); f.drawImage(raw, 0, 0);
+    develop(f, w, h, paper);
+    c.width = c.height = SIZE;
+    g.fillStyle = "#fff"; g.fillRect(0, 0, SIZE, SIZE);
+    // Shadows are drawn far outside the picture, so only their blur lands inside (Safari has no blur filter). They are the
+    // product's foot pressed flat: a dark one where it touches the ground, and a wide soft one that falls to the left.
+    const foot = Math.max(1, Math.round(h * 0.05)), room = Math.min(w * 0.42, x * 0.8);
+    g.shadowOffsetX = 2000;
+    for (const [dark, blur, left, right, tall, down] of [[0.26, 44, room, -w * 0.3, Math.min(w, h) * 0.2, 0.35], [0.3, 26, room * 0.4, -w * 0.1, Math.min(w, h) * 0.1, 0.4], [0.5, 9, 0, 0, 9 * z, 0.5]]) {
+      g.shadowColor = `rgba(20,22,28,${dark})`; g.shadowBlur = blur * z;
+      g.drawImage(from, 0, h - foot, w, foot, x - 2000 - left, y + h - 2 * z - tall * (1 - down), w + left + right, tall);
+    }
+        g.shadowColor = "rgba(20,22,28,.13)"; g.shadowBlur = 5 * z; g.drawImage(from, x - 2000, y); // so that a white pack still shows on white
     g.shadowColor = "transparent"; g.shadowOffsetX = 0;
-    g.drawImage(from, x, y, w, h);
+    g.drawImage(from, x, y);
     return c;
   };
   // editing.photo is a new photo that isn't uploaded yet: { original, cut, use: "cut" or "original", failed, note }.
@@ -480,9 +518,9 @@
     const mine = editing, here = () => mine === editing;
     $("e-error").textContent = ""; $("e-save").disabled = true;
     let big;
-    try { big = await opened(file, 1400); } catch (x) { if (here()) { $("e-error").textContent = x.message; drawPhoto(); } return; }
+    try { big = await opened(file, 1600); } catch (x) { if (here()) { $("e-error").textContent = x.message; drawPhoto(); } return; }
     if (!here()) return;
-    const p = mine.photo = { original: scaled(big, 700), cut: null, use: "cut", failed: false, note: "Removing the background…" }, wanted = () => here() && mine.photo === p;
+    const p = mine.photo = { original: scaled(big, SIZE), cut: null, use: "cut", failed: false, note: "Removing the background…" }, wanted = () => here() && mine.photo === p;
     drawPhoto();
     const cut = await cutOut(big, () => {
       if (wanted()) onLoad = (part) => { p.note = part < 1 ? `Getting ready, only the first time: ${Math.floor(part * 10) * 10}%` : "Removing the background…"; if (wanted()) drawNote(); };
