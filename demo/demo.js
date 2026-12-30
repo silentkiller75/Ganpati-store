@@ -44,6 +44,8 @@ window.localServer = (async () => {
     if ((o.method || "GET") !== "GET") await keep();
     return res;
   };
+  // The ready photos were taken out, so a test copy that was using them goes back to the drawings.
+  if (kept?.file) for (const t of ["products", "categories"]) exec(`UPDATE ${t} SET image = '' WHERE image LIKE 'ready-%'`, []);
   await window.fetch("/api/shop");
   for (const r of exec("SELECT id, data FROM images", []).results) show(r.id, r.data);
 })();

@@ -59,7 +59,6 @@ async function loadShop() {
     dd.innerHTML = key === "phone" ? `<a href="tel:${value.replace(/[^\d+]/g, "")}">${esc(value)}</a>` : esc(value);
   });
   $("visit").hidden = !(DB.shop.address || DB.shop.hours || DB.shop.phone);
-  $("credits").hidden = !DB.products.some(isReady);
 }
 
 const closedText = () => esc("The shop is closed right now. " + (DB.shop.closed_note || "You can fill your cart and order later."));
@@ -205,12 +204,11 @@ const alike = (p) => {
   const words = new Set(p.name.toLowerCase().split(/[^\p{L}\p{N}]+/u)), score = (x) => x.name.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => words.has(w)).length + (x.art?.[0] === p.art?.[0] ? 1 : 0);
   return inCat(p.cat).filter((x) => x !== p && x.stock !== "out").sort((a, b) => score(b) - score(a) || Math.abs(a.price - p.price) - Math.abs(b.price - p.price)).slice(0, 8);
 };
-const isReady = (p) => !!p.image?.startsWith("ready-");
 const productSheet = (p) => {
   const c = DB.categories.find((x) => x.id === p.cat), facts = [["Pack", esc(p.size)], ["Works out to", rate(p)], ["In the shop", `<span class="${STOCK[p.stock][0]}">${STOCK[p.stock][1]}</span>`]];
   return `<div class="s-main two" data-card="b-${p.id}" style="--tint:${tint(p)}"><div class="shelf"><div class="pic">${productArt(p)}</div></div><div><h2>${esc(p.name)}</h2><p class="hi" lang="hi">${esc(p.hi)}</p>
     <p class="price">${price(p)}${p.mrp > p.price ? ` <span class="off">${rupees(p.mrp - p.price)} off</span>` : ""}</p>
-    <dl class="how">${facts.filter((f) => f[1]).map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>${isReady(p) ? `<p class="credit">Photo: <a href="https://world.openfoodfacts.org/product/${p.image.slice(6)}" target="_blank" rel="noopener">Open Food Facts</a>, CC BY-SA. The pack you get can look a little different.</p>` : ""}</div>
+    <dl class="how">${facts.filter((f) => f[1]).map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl></div>
     ${shelf("More like this", alike(p), c ? `<a href="#${c.id}">All ${esc(c.name)}</a>` : "")}</div>
     <div class="s-foot"><div class="ctl" data-ctl="${p.id}">${control(p)}</div><a class="go plain" href="#cart" id="s-cart"></a></div>`;
 };

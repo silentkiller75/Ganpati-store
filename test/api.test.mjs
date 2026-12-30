@@ -209,18 +209,6 @@ try {
     assert.equal(res.headers.get("content-type"), "image/jpeg");
     assert.deepEqual([...new Uint8Array(await res.arrayBuffer())], [0xff, 0xd8, 0xff, 1, 2, 3]);
   });
-  await test("ready photos: only the owner, only real names, never over an uploaded photo", async () => {
-    const all = async () => (await admin.go("GET", "/api/admin/all")).products, [x, y] = (await all()).filter((p) => !p.image), up = await admin.go("POST", "/api/admin/image", new Uint8Array([0xff, 0xd8, 0xff, 9]));
-    assert.equal((await guest.go("POST", "/api/admin/ready", { photos: { [x.id]: "ready-8901491001021" } })).status, 401);
-    for (const bad of ["../x", "ready-../../x", "ready-12", 5, null, "8901491001021"]) assert.equal((await admin.go("POST", "/api/admin/ready", { photos: { [x.id]: bad } })).status, 400);
-    assert.equal((await admin.go("POST", "/api/admin/ready", {})).status, 400);
-    await admin.go("PUT", "/api/admin/products/" + y.id, { ...y, image: up.id });
-    assert.equal((await admin.go("POST", "/api/admin/ready", { photos: { [x.id]: "ready-8901491001021", [y.id]: "ready-8901491001021", nothing: "ready-8901491001021" } })).status, 200);
-    const now = await all(), at = (id) => now.find((p) => p.id === id);
-    assert.equal(at(x.id).image, "ready-8901491001021"); assert.equal(at(x.id).price, x.price); assert.equal(at(y.id).image, up.id);
-    assert.equal((await fetch(`${BASE}/ready/8901491001021.webp`)).status, 200);
-    assert.equal((await admin.go("PUT", "/api/admin/products/" + x.id, { ...at(x.id), image: "" })).status, 200);
-  });
   await test("products and categories: add, move, delete", async () => {
     const { id: cat } = await admin.go("POST", "/api/admin/categories", { name: "Toys" });
     const { id } = await admin.go("POST", "/api/admin/products", { cat, name: "<b>Ball</b>", mrp: 50, price: 45, stock: "" });
