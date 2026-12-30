@@ -14,7 +14,7 @@ It runs on Cloudflare's free plan, which includes the database.
    - `APP_SECRET`: 32 or more random characters. Keep a copy somewhere safe and never change it:
      every customer's PIN stops working if it changes.
 4. Your store is at `https://ganpati-store.<your-name>.workers.dev`. The admin panel is the same address with `#admin` at the end.
-5. In admin, open **Shop details** and add your WhatsApp number, and your UPI ID if you want payment in advance. Then go through **Products** and correct the prices.
+5. In admin, open **Shop details** and add your WhatsApp number, and your UPI ID if customers may pay their hisab by UPI. Then go through **Products** and correct the prices.
 
 Later pushes to the branch you connected go live by themselves. They never overwrite your products or orders.
 
@@ -33,15 +33,15 @@ Later pushes to the branch you connected go live by themselves. They never overw
   Alerts go through the browser maker's own service (Google, Apple, Microsoft or Mozilla) and carry no customer details. Changing the admin password ends them until you log in again on that device.
   On iPhone, first add admin to the Home Screen from Safari and open it from there. In Brave, turn on "Use Google services for push messaging" in its settings.
 - **New order sound**: turn it on under **Orders**, **Sound and order settings**, each time you open admin, and keep that page open. It checks every 20 seconds.
-- **UPI in advance**: the customer gets a QR code with the amount. The site can't see your bank, so check your UPI app
-  and tick **Money received** yourself.
-- **Udhaar**: tick it under **Customers** to let someone choose it when ordering. The **Udhaar** tab adds up what each customer owes: every
-  order that isn't paid, and old notebook or counter amounts you add. **Money received** pays the oldest entries first; what is left over waits for
+- **Payment**: every new order is cash on delivery. If someone pays you on WhatsApp instead, tick **Paid** on the order. With your UPI ID in
+  **Shop details**, customers can also pay their hisab by UPI from **Account**. The site can't see your bank, so check your UPI app before you mark it.
+- **Udhaar**: nobody has to be switched on for it. The **Udhaar** tab adds up what each customer owes: every
+  order that isn't paid, and old notebook or counter amounts you add. To add one for someone who owes nothing yet, search for them there. **Money received** pays the oldest entries first; what is left over waits for
   the next ones. **Send hisab** opens WhatsApp with the whole list.
   Khatabook has no way for other software to connect, so if you also use it, copy each order there yourself.
 - **App**: customers can install the store from **Account** or the bottom of the store page. It updates by itself.
 - **Delivery points**: list them under **Shop details**, one on each line, like a hostel gate. Customers tap one at checkout instead of typing an address.
-- **Udhaar limit**: set the most a customer may owe under **Customers**. It counts everything unpaid in the **Udhaar** tab, not what is already in Khatabook.
+- **Udhaar limit**: set the most a customer may owe under **Customers**. Over it, they can't order until they pay some. It counts everything unpaid in the **Udhaar** tab, not what is already in Khatabook.
 - **Blocking**: tick **Blocked** under **Customers**. They can still log in and see their orders, but can't order or change one.
 - **Finding orders**: under **Orders**, search by order number, name or phone, and choose the day, the time of day or the payment.
 - **Sales report**: shows what sells most today, in the last 7 days and in the last 30 days, then your sales for any days you choose. Tap a bar to see only that day. **Download for Excel** saves the orders you are looking at.

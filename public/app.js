@@ -20,18 +20,18 @@ const when = (t) => new Date(t * 1000).toLocaleString("en-IN", { day: "numeric",
 const inCat = (id) => DB.products.filter((p) => p.cat === id);
 
 // cart: product id -> quantity. wanted: out-of-stock products the customer asked for.
-// deliver, address and pay are how this customer wants the order.
-let cart = new Map(), wanted = new Set(), note = "", deliver = true, address = "", pay = "cod";
+// deliver and address are how this customer wants the order.
+let cart = new Map(), wanted = new Set(), note = "", deliver = true, address = "";
 try {
   const s = JSON.parse(localStorage.getItem(KEY)) || {};
-  cart = new Map(s.cart || []); wanted = new Set(s.wanted || []); note = s.note || ""; deliver = s.deliver !== false; address = s.address || ""; pay = s.pay || "cod"; editing = s.editing || null; who = s.who || "";
+  cart = new Map(s.cart || []); wanted = new Set(s.wanted || []); note = s.note || ""; deliver = s.deliver !== false; address = s.address || ""; editing = s.editing || null; who = s.who || "";
   if (s.sent?.at > Date.now() - 3600000) sent = s.sent;
 } catch {}
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ cart: [...cart], wanted: [...wanted], note, deliver, address, pay, editing, sent, who })); } catch {} };
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ cart: [...cart], wanted: [...wanted], note, deliver, address, editing, sent, who })); } catch {} };
 // editing: the order being changed. The cart shows it meanwhile, and was keeps the customer's own cart.
 function stopEdit() {
   const s = editing.was;
-  editing = null; cart = new Map(s.cart); wanted = new Set(s.wanted); note = s.note; deliver = s.deliver; address = s.address; pay = s.pay;
+  editing = null; cart = new Map(s.cart); wanted = new Set(s.wanted); note = s.note; deliver = s.deliver; address = s.address;
   save();
 }
 const emptyCart = () => { cart.clear(); wanted.clear(); note = ""; save(); };
@@ -267,7 +267,6 @@ const feeLine = (fee) => (fee ? `<p class="fee"><span>Delivery charge</span><spa
 const fee = () => (deliver && cart.size ? DB.shop.fee : 0); // added to the cart's total only when we deliver
 const PAY = { cod: "Cash on delivery", upi: "UPI in advance", khata: "Udhaar" };
 const payName = (o) => (o.pay === "cod" && !forDelivery(o) ? "Cash at the shop" : PAY[o.pay]) + (o.pay === "upi" ? (o.paid || o.status === "done" ? ", paid" : ", not confirmed yet") : "");
-const payChoices = () => ["cod", ...(DB.shop.upi ? ["upi"] : []), ...(user?.khata ? ["khata"] : [])];
 const howLines = (o) => `<dl class="how">${o.address === null ? "" : `<div><dt>${o.address ? "Deliver to" : "Collect"}</dt><dd>${o.address ? esc(o.address) : "From the shop"}</dd></div>`}<div><dt>Payment</dt><dd>${payName(o)}</dd></div></dl>`;
 const fullNote = () => [wanted.size ? "Please get when in stock: " + [...wanted].map((id) => byId.get(id).name).join(", ") : "", note.trim()].filter(Boolean).join(". ").slice(0, 500);
 // Written for the shop to read at a glance: *...* is bold in WhatsApp, and an empty line separates the parts.
@@ -297,8 +296,7 @@ const whereTo = () => {
 };
 const checkout = () => `<fieldset><legend>How do you want it?</legend>${radio("deliver", "yes", deliver ? "yes" : "no", "Deliver it", DB.shop.fee ? `${rupees(DB.shop.fee)} delivery charge` : "")}${radio("deliver", "no", deliver ? "yes" : "no", "I'll collect it")}</fieldset>
   ${deliver ? whereTo() : ""}
-  <fieldset><legend>How will you pay?</legend>${payChoices().map((k) => radio("pay", k, payChoices().includes(pay) ? pay : "cod", k === "cod" && !deliver ? "Cash at the shop" : PAY[k],
-    { cod: "", upi: "Pay with any UPI app right after you order.", khata: "Added to your account with the shop." }[k])).join("")}</fieldset>`;
+  <p class="fee paying"><span>Payment</span><b>${payName({ pay: "cod", address: deliver ? "x" : "" })}</b></p>`;
 const lines = () => [...cart.keys(), ...wanted].map((id) => {
   const p = byId.get(id), q = cart.get(id);
   return `<li data-card="c-${id}"><div class="thumb">${productArt(p)}</div><div class="what"><h3>${esc(p.name)}</h3><p>${esc(p.size)}${p.size ? ", " : ""}${q ? rupees(p.price) + " each" : "out of stock"}</p></div>
@@ -326,7 +324,7 @@ const orderCard = (o) => `<li class="order"><div class="order-top"><h2>Order ${o
   ${o.note ? `<p class="size">${esc(o.note)}</p>` : ""}${feeLine(o.fee)}<p class="total"><span>Total</span><b>${rupees(o.total)}</b></p>${howLines(o)}
   <p class="links">${o.items.length ? `<button type="button" data-act="again" data-no="${o.no}">Order again</button>` : ""}${o.status === "cancelled" ? "" : `${o.status === "new" && !user.verified ? `<a href="${waLink(o)}" target="_blank" rel="noopener">Send on WhatsApp</a>` : ""}${Date.now() < o.until ? `<button type="button" data-act="edit" data-no="${o.no}">Change order (until ${clock(o.until)})</button>` : ""}${o.pay === "upi" && !o.paid && o.status === "new" && upi ? `<button type="button" data-act="payNow" data-no="${o.no}">Pay by UPI</button>` : ""}`}</p></li>`;
 const placedPage = (o) => `<div class="done"><h1>Order ${o.no} is ${o.edited ? "changed" : "saved"}</h1><p>${o.edited ? "Press send in WhatsApp, so the shop gets the new list." : "Press send in WhatsApp, so the shop starts on it."}${user && !user.verified ? ` <b>Send it from ${user.phone}.</b> The shop packs your order only after it arrives from this number.` : ""}${pickChat()}</p>
-  <a class="go" href="${waLink(o)}" target="_blank" rel="noopener">Open WhatsApp</a>${o.pay === "upi" && upi ? `<button type="button" class="go plain" data-act="payNow" data-no="${o.no}">Then pay ${rupees(o.total)} by UPI</button>` : ""}</div>`;
+  <a class="go" href="${waLink(o)}" target="_blank" rel="noopener">Open WhatsApp</a></div>`;
 // The QR code is made on this device. Nothing here can see whether the money arrived: the shop checks its UPI app.
 async function showPay(o, what = "Order " + o.no) {
   if (!window.qrcode) await new Promise((ok, no) => document.head.append(Object.assign(document.createElement("script"), { src: "qr.js", onload: ok, onerror: () => no(new Error("Check your internet and try again.")) })));
@@ -402,7 +400,7 @@ const perDay = (due) => {
 };
 const dayRows = (due, end = () => "") => `<ul class="days">${perDay(due).map((x) => `<li><details><summary><span>${x.day}</span><b>${rupees(x.sum)}</b></summary>${x.list.map((d) => `<div><span>${d.kind === "order" ? `Order ${d.id}` : "Added by the shop"}<span class="size">${esc(d.note || "Old hisab")}</span></span><span>${rupees(d.amount)}${end(d)}</span></div>`).join("")}</details></li>`).join("")}</ul>`;
 // What the customer has not paid yet, so both sides see the same numbers.
-const khataPanel = (h) => !(user.khata || h?.due.length || h?.extra > 0) ? "" : `<div class="panel khata"><h2>Your hisab</h2>${!h ? `<p>It can't be shown right now. Try again later.</p>` : `<p class="total"><span>${h.owes < 0 ? "Advance with the shop" : "Total to pay"}</span><b>${rupees(Math.abs(h.owes))}</b></p>
+const khataPanel = (h) => !(user.khataLink || h?.due.length || h?.extra > 0) ? "" : `<div class="panel khata"><h2>Your hisab</h2>${!h ? `<p>It can't be shown right now. Try again later.</p>` : `<p class="total"><span>${h.owes < 0 ? "Advance with the shop" : "Total to pay"}</span><b>${rupees(Math.abs(h.owes))}</b></p>
   ${h.upi ? `<button type="button" class="go" data-act="pay-khata">Pay by UPI</button>` : ""}${h.owes > 0 ? `<p class="hint">Already paid? It clears here once the shop has marked it.</p>` : ""}
   ${h.due.length ? `<details><summary>See what is unpaid</summary>${dayRows(h.due)}${h.extra > 0 ? `<p class="fee"><span>Already received</span><span>− ${rupees(h.extra)}</span></p>` : ""}</details>` : ""}
   ${h.paid.length ? `<details><summary>Your payments</summary><ul>${h.paid.map((p) => `<li><span>${dayOf(p.created)}</span><b>${rupees(p.amount)}</b></li>`).join("")}</ul></details>` : ""}`}
@@ -487,7 +485,7 @@ const actions = {
   async place(b) {
     b.disabled = true;
     try {
-      const body = { items: [...cart].map(([id, qty]) => ({ id, qty })), note: fullNote(), deliver, address, pay: payChoices().includes(pay) ? pay : "cod" };
+      const body = { items: [...cart].map(([id, qty]) => ({ id, qty })), note: fullNote(), deliver, address };
       // The same cart keeps the same key until it is saved, so trying again can never order twice.
       const same = JSON.stringify(body);
       if (sent?.same !== same || sent.at < Date.now() - 3600000) sent = { same, key: crypto.randomUUID(), at: Date.now() };
@@ -515,8 +513,8 @@ const actions = {
   async edit(b) {
     const o = orders.find((x) => x.no === +b.dataset.no);
     if (editing) stopEdit();
-    editing = { no: o.no, held: o.items.map((i) => [i.id, i.qty]), was: { cart: [...cart], wanted: [...wanted], note, deliver, address, pay } };
-    cart = new Map(editing.held); wanted = new Set(); note = o.note; deliver = forDelivery(o); address = o.address || address; pay = o.pay;
+    editing = { no: o.no, held: o.items.map((i) => [i.id, i.qty]), was: { cart: [...cart], wanted: [...wanted], note, deliver, address } };
+    cart = new Map(editing.held); wanted = new Set(); note = o.note; deliver = forDelivery(o); address = o.address || address;
     save();
     await loadShop();
     goTo("cart");
@@ -545,7 +543,7 @@ const actions = {
   async install() { const p = installer; installer = null; await p.prompt(); render(); },
   async logout() { await api("POST", "/logout", {}); signedOut(); },
 };
-function signedOut() { user = null; elsewhere = false; editing = null; justPlaced = null; sent = null; who = ""; mode = "login"; deliver = true; address = ""; pay = "cod"; upi = ""; orders = []; emptyCart(); keepFinds([]); showUser(); goTo("store"); }
+function signedOut() { user = null; elsewhere = false; editing = null; justPlaced = null; sent = null; who = ""; mode = "login"; deliver = true; address = ""; upi = ""; orders = []; emptyCart(); keepFinds([]); showUser(); goTo("store"); }
 const markApp = () => { if (installed() && user && !user.app) api("POST", "/app", {}).then(() => { if (user) user.app = true; }).catch(() => {}); };
 // On a shared phone, the next person must not get the last person's address, note or half-changed order.
 const useAddress = () => {
@@ -586,9 +584,8 @@ $("view").addEventListener("input", (e) => { if (["note", "address"].includes(e.
 $("view").addEventListener("change", async (e) => {
   if (e.target.id === "sort") { sift.sort = e.target.value; return resift(); }
   const { name, value } = e.target;
-  if (e.target.type !== "radio" || !["deliver", "pay", "point"].includes(name)) return;
-  if (name === "pay") pay = value;
-  else if (name === "deliver") deliver = value === "yes";
+  if (e.target.type !== "radio" || !["deliver", "point"].includes(name)) return;
+  if (name === "deliver") deliver = value === "yes";
   else { elsewhere = value === "?other"; address = elsewhere ? "" : value; }
   save();
   await render();

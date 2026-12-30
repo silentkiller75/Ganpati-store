@@ -64,7 +64,7 @@ function Products({ top, rupees }) {
 }
 
 function Result({ r, kit, onPick }) {
-  const { rupees, PAYS } = kit, whole = (x) => rupees(Math.round(x)), many = r.to - r.from > 1;
+  const { rupees, PAIDS } = kit, whole = (x) => rupees(Math.round(x)), many = r.to - r.from > 1;
   const sales = r.days.reduce((s, d) => s + d.sales, 0), orders = r.days.reduce((s, d) => s + d.orders, 0);
   const before = many ? `The ${r.to - r.from} days before` : name(r.from - 1, { weekday: "short", ...SHORT });
   const summary = <><p className="r-big"><b>{whole(sales)}</b> from {plural(orders, "order")}</p><p className="sub">{before}: {whole(r.before.sales)} from {plural(r.before.orders, "order")}</p></>;
@@ -86,17 +86,17 @@ function Result({ r, kit, onPick }) {
       <div className="r-card"><h3>Orders by time of day</h3>
         <Bars bars={hours.map((h) => ({ key: h.hour, value: h.orders, words: `${hourName(h.hour)} to ${hourName(h.hour + 1)}: ${plural(h.orders, "order")}, ${rupees(h.sales)}`, label: hourName(h.hour) }))} every={4} show={String} />
         <details><summary>Show as a table</summary><table><thead><tr><th>Time</th><th>Orders</th><th>Sales</th></tr></thead><tbody>{r.hours.map((h) => <tr key={h.hour}><td>{hourName(h.hour)} to {hourName(h.hour + 1)}</td><td>{h.orders}</td><td>{rupees(h.sales)}</td></tr>)}</tbody></table></details></div>
-      <div className="r-card"><h3>How they pay</h3><table><thead><tr><th>Type</th><th>Orders</th><th>Sales</th></tr></thead><tbody>{r.pays.map((p) => <tr key={p.pay}><td>{PAYS[p.pay]}</td><td>{p.orders}</td><td>{rupees(p.sales)}</td></tr>)}</tbody></table></div>
+      <div className="r-card"><h3>Paid and udhaar</h3><table><thead><tr><th>Orders that are</th><th>Orders</th><th>Sales</th></tr></thead><tbody>{r.paid.map((p) => <tr key={p.paid}><td>{PAIDS[p.paid ? "paid" : "open"]}</td><td>{p.orders}</td><td>{rupees(p.sales)}</td></tr>)}</tbody></table></div>
     </div>
     <Products top={r.top} rupees={rupees} />
   </>;
 }
 
 function Report({ kit, start }) {
-  const { PERIODS, TIMES, PAYS, span, get } = kit;
+  const { PERIODS, TIMES, PAIDS, span, get } = kit;
   const [look, setLook] = useState(start), [zoom, setZoom] = useState(null), [again, setAgain] = useState(0);
   const [most, setMost] = useState(null), [news, setNews] = useState(false), [r, setR] = useState(null), [state, setState] = useState("loading"), [making, setMaking] = useState(false);
-  const [from, to] = zoom ? [zoom.from, zoom.to] : span(look), valid = from < to, filter = `from=${from}&to=${to}&time=${look.time}&pay=${look.pay}`;
+  const [from, to] = zoom ? [zoom.from, zoom.to] : span(look), valid = from < to, filter = `from=${from}&to=${to}&time=${look.time}&show=${look.show}`;
   const change = (x) => { setZoom(null); setLook({ ...look, ...x }); };
   useEffect(() => { kit.keep(look); }, [look]);
   useEffect(() => { kit.onRefresh(() => setNews(true)); }, []);
@@ -117,8 +117,8 @@ function Report({ kit, start }) {
     <Most most={most} art={kit.art} />
     <section><h2 className="r-title">Your sales</h2>
       <Choice options={PERIODS} value={look.period} onPick={period} label="Period" />
-      <div className="r-filters">{look.period === "dates" && <>{date("from", "From")}{date("to", "To")}</>}{pick("time", "Order time", "Any time", TIMES)}{pick("pay", "Payment", "All payments", PAYS)}
-        {(look.time || look.pay) && <button type="button" className="btn" onClick={() => change({ time: "", pay: "" })}>Clear filters</button>}</div>
+      <div className="r-filters">{look.period === "dates" && <>{date("from", "From")}{date("to", "To")}</>}{pick("time", "Order time", "Any time", TIMES)}{pick("show", "Paid or not", "Paid and not paid", PAIDS)}
+        {(look.time || look.show) && <button type="button" className="btn" onClick={() => change({ time: "", show: "" })}>Clear filters</button>}</div>
       {zoom && <p className="notice r-zoom"><span>Showing only <b>{spanName(zoom.from, zoom.to)}</b></span><button type="button" className="btn" onClick={() => setZoom(null)}>Back to all days</button></p>}
       {!valid ? <p className="notice" role="alert">{look.from && look.to ? "The first date must come before the last." : "Choose both dates."}</p>
         : state === "failed" ? <p className="notice">The report didn't load. <button type="button" className="btn" onClick={() => setAgain(again + 1)}>Try again</button></p>

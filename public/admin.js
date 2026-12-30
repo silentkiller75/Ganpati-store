@@ -152,6 +152,7 @@
   // ---- choosing days: shared by the orders list and the sales report. A day is its number since 1970, by the Indian clock. ----
   const PERIODS = { today: "Today", yesterday: "Yesterday", week: "Last 7 days", days30: "Last 30 days", month: "This month", last: "Last month", dates: "Choose dates" };
   const TIMES = { morning: "Morning, 6 to 12", afternoon: "Afternoon, 12 to 5", evening: "Evening, 5 to 9", night: "Night, 9 to 6" };
+  const PAIDS = { open: "Not paid (udhaar)", paid: "Paid" };
   const PAYS = { cod: "Cash", upi: "UPI", khata: "Udhaar" };
   const dayNo = () => Math.floor((Date.now() / 1000 + 19800) / 86400);
   const iso = (d) => new Date(d * 864e5).toISOString().slice(0, 10);
@@ -159,7 +160,7 @@
     const t = dayNo(), d = new Date(t * 864e5), month = (n) => Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + n, 1) / 864e5;
     return { today: [t, t + 1], yesterday: [t - 1, t], week: [t - 6, t + 1], days30: [t - 29, t + 1], month: [month(0), t + 1], last: [month(-1), month(0)], dates: [Date.parse(from) / 864e5, Date.parse(to) / 864e5 + 1] }[period];
   };
-  const anyOrder = { period: "", from: "", to: "", time: "", pay: "", show: "" }, todays = { ...anyOrder, period: "today" }; // the orders list opens on today
+  const anyOrder = { period: "", from: "", to: "", time: "", show: "" }, todays = { ...anyOrder, period: "today" }; // the orders list opens on today
   const kept = new Map(); // answers for the sales report
   let look = { ...todays }, reportLook = { ...anyOrder, period: "week" };
 
@@ -219,7 +220,7 @@
     },
     shop() {
       const s = data.shop, time = (k, l) => `<div><label for="s-${k}">${l}</label><input id="s-${k}" name="${k}" type="time" value="${s[k]}"></div>`, f = (k, l, t, h) => `<label for="s-${k}">${l}</label><input id="s-${k}" name="${k}" value="${esc(s[k])}" type="${t}" maxlength="300">${h ? `<p class="hint">${h}</p>` : ""}`;
-      body(`<form class="panel" id="shop-form">${f("whatsapp", "WhatsApp number for orders", "tel", "Orders open a chat with this number.")}${f("phone", "Phone shown to customers", "tel")}${f("upi", "UPI ID for advance payment", "text", "For example: name@okaxis. Customers can pay in advance once this is filled. Check it twice: money goes to this ID.")}${f("address", "Address", "text")}${f("hours", "Opening hours", "text", "For example: 7 am to 10 pm, every day")}<div class="e-two even">${time("open_from", "Take orders from")}${time("open_to", "Until")}</div><p class="hint">Outside these times the store takes no orders and tells customers when it opens. Leave both empty to take orders day and night.</p><label for="s-fee">Delivery charge (₹)</label><input id="s-fee" name="fee" type="number" inputmode="decimal" min="0" max="1000" step="any" required value="${esc(s.fee)}"><p class="hint">Added to the total of every order you deliver. Nothing is added when the customer collects it. Type 0 for free delivery.</p><label for="s-points">Delivery points</label><textarea id="s-points" name="points" rows="4" maxlength="1200" placeholder="Boys hostel gate&#10;Girls hostel gate&#10;Main gate">${esc(s.points)}</textarea><p class="hint">Write one on each line, up to 12. Customers tap one instead of typing an address, or choose “Somewhere else”. Leave empty to always ask for an address.</p>
+      body(`<form class="panel" id="shop-form">${f("whatsapp", "WhatsApp number for orders", "tel", "Orders open a chat with this number.")}${f("phone", "Phone shown to customers", "tel")}${f("upi", "UPI ID", "text", "For example: name@okaxis. It shows in each hisab, so customers can pay it by UPI. Check it twice: money goes to this ID.")}${f("address", "Address", "text")}${f("hours", "Opening hours", "text", "For example: 7 am to 10 pm, every day")}<div class="e-two even">${time("open_from", "Take orders from")}${time("open_to", "Until")}</div><p class="hint">Outside these times the store takes no orders and tells customers when it opens. Leave both empty to take orders day and night.</p><label for="s-fee">Delivery charge (₹)</label><input id="s-fee" name="fee" type="number" inputmode="decimal" min="0" max="1000" step="any" required value="${esc(s.fee)}"><p class="hint">Added to the total of every order you deliver. Nothing is added when the customer collects it. Type 0 for free delivery.</p><label for="s-points">Delivery points</label><textarea id="s-points" name="points" rows="4" maxlength="1200" placeholder="Boys hostel gate&#10;Girls hostel gate&#10;Main gate">${esc(s.points)}</textarea><p class="hint">Write one on each line, up to 12. Customers tap one instead of typing an address, or choose “Somewhere else”. Leave empty to always ask for an address.</p>
         <h2 class="a-part">Home page banner</h2><label for="s-banner">Big words</label><input id="s-banner" name="banner" value="${esc(s.banner)}" maxlength="60" placeholder="10% off all atta this week"><p class="hint">Leave this empty and the store shows your biggest discount by itself.</p>
         <label for="s-banner_note">Small line</label><input id="s-banner_note" name="banner_note" value="${esc(s.banner_note)}" maxlength="100" placeholder="Till Sunday">
         <label for="s-banner_to">Its button opens</label><select id="s-banner_to" name="banner_to">${[["", "Nothing, no button"], ["offers", "Everything on offer"], ...data.categories.map((c) => [c.id, c.name])].map(([k, v]) => `<option value="${esc(k)}" ${k === s.banner_to ? "selected" : ""}>${esc(v)}</option>`).join("")}</select><p class="hint">These are only words. To lower the prices too, set the discount in Products.</p><button class="go">Save</button></form>
@@ -232,7 +233,7 @@
       if (!root || stopReport) return;
       root.textContent = "";
       stopReport = window.salesReport(root, {
-        PERIODS, TIMES, PAYS, span, iso, dayNo, rupees, art: (id) => { const p = data.products.find((x) => x.id === id); return p ? productArt(p) : ""; },
+        PERIODS, TIMES, PAIDS, span, iso, dayNo, rupees, art: (id) => { const p = data.products.find((x) => x.id === id); return p ? productArt(p) : ""; },
         // Reports read many orders, so an answer is kept until an order changes or 10 minutes pass.
         get: async (path) => {
           const k = kept.get(path);
@@ -248,13 +249,13 @@
       }, reportLook);
     },
     async khata() {
-      body(`<p class="sub">Every order goes here by itself and stays until it is paid. Tap a name to see the hisab, send it on WhatsApp or write down money received.</p>
+      body(`<p class="sub">Every order goes here by itself and stays until it is paid. Tap a name to see the hisab, send it on WhatsApp or write down money received. To add an old notebook amount for someone else, search for them.</p>
         <div class="a-tabs" role="group" aria-label="Count up to">${[["", "Till today"], ["1", `Till ${lastDay()}`]].map(([k, v]) => `<button type="button" data-a="till" data-v="${k}" aria-pressed="${tillLast === !!k}">${v}</button>`).join("")}<input id="k-find" type="search" placeholder="Find by name or number" aria-label="Find a customer"></div>
         <dl class="stats" id="k-stats"></dl><ul class="a-rows a-owing" id="k-rows"><li class="sub">Loading</li></ul>`);
       await loadOwing();
     },
     async customers() {
-      body(`<p class="sub">Every order that isn't paid is counted in the Udhaar tab. Tick “Udhaar” to let someone also choose it when ordering. “Blocked” stops someone from ordering; their account and orders stay. “Has the app” shows once they open the installed app and are logged in.</p><div class="a-tools two"><input id="p-find" type="search" placeholder="Find by name or number" aria-label="Find a customer"></div><ul class="a-rows a-people" id="p-rows"></ul><button type="button" class="btn" id="p-more" data-a="more-people" hidden>Show more customers</button>`);
+      body(`<p class="sub">Every order that isn't paid is counted in the Udhaar tab. “Udhaar limit” is the most someone may owe; over it, they can't order until they pay some. “Blocked” stops someone from ordering; their account and orders stay. “Has the app” shows once they open the installed app and are logged in.</p><div class="a-tools two"><input id="p-find" type="search" placeholder="Find by name or number" aria-label="Find a customer"></div><ul class="a-rows a-people" id="p-rows"></ul><button type="button" class="btn" id="p-more" data-a="more-people" hidden>Show more customers</button>`);
       await findPeople("");
     },
   };
@@ -273,9 +274,9 @@
     if (r && last === tillLast && $("k-rows")) { owing = r.people; drawOwing(); }
   };
   const drawOwing = () => {
-    const q = $("k-find").value.trim().toLowerCase(), list = owing.filter((u) => u.name.toLowerCase().includes(q) || u.phone.includes(q)), who = owing.filter((u) => u.owes > 0), when = sent();
+    const q = $("k-find").value.trim().toLowerCase(), list = owing.filter((u) => u.name.toLowerCase().includes(q) || u.phone.includes(q)).filter((u) => q || u.n || u.owes), who = owing.filter((u) => u.owes > 0), when = sent();
     $("k-stats").innerHTML = [["Total udhaar", rupees(who.reduce((s, u) => s + u.owes, 0))], ["People who owe", who.length]].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("");
-    $("k-rows").innerHTML = list.map((u) => `<li><button type="button" data-a="hisab" data-id="${u.id}"><span><b>${esc(u.name)}</b><span class="size">${u.phone}${u.n ? ` · ${u.n} unpaid since ${dayOf(u.since)}` : ""}${when[u.id] ? ` · <span class="ok">Hisab sent ${dayOf(when[u.id])}</span>` : ""}</span></span><b class="k-sum">${u.owes < 0 ? `<span class="size">Advance</span> ${rupees(-u.owes)}` : rupees(u.owes)}</b></button></li>`).join("") || `<li class="sub">${q ? "Nobody matches." : "Nobody owes you anything. To add an old notebook amount, tick “Udhaar” for that customer in Customers first."}</li>`;
+    $("k-rows").innerHTML = list.map((u) => `<li><button type="button" data-a="hisab" data-id="${u.id}"><span><b>${esc(u.name)}</b><span class="size">${u.phone}${u.n ? ` · ${u.n} unpaid since ${dayOf(u.since)}` : ""}${when[u.id] ? ` · <span class="ok">Hisab sent ${dayOf(when[u.id])}</span>` : ""}</span></span><b class="k-sum">${u.owes < 0 ? `<span class="size">Advance</span> ${rupees(-u.owes)}` : rupees(u.owes)}</b></button></li>`).join("") || `<li class="sub">${q ? "Nobody matches." : "Nobody owes you anything. To add an old notebook amount, type the customer's name above."}</li>`;
   };
   // The unpaid entries up to the chosen day, by month.
   const adding = (h) => {
@@ -324,16 +325,15 @@
     people = skip ? [...people, ...r.customers] : r.customers;
     $("p-more").hidden = !r.more;
     $("p-rows").innerHTML = people.map((u) => `<li data-id="${u.id}"><div><h2>${esc(u.name)}</h2><p class="size"><a href="tel:+91${u.phone}">${u.phone}</a> · ${u.orders} ${u.orders === 1 ? "order" : "orders"}${u.app ? ` · <b class="ok">Has the app</b>` : ""}</p>${u.address ? `<p class="size">${esc(u.address)}</p>` : ""}</div>
-      <div><label class="a-tick"><input type="checkbox" data-u="verified" ${u.verified ? "checked" : ""}>Number checked</label><br><label class="a-tick"><input type="checkbox" data-u="khata" ${u.khata ? "checked" : ""}>Udhaar</label><br><label class="a-tick"><input type="checkbox" data-u="blocked" ${u.blocked ? "checked" : ""}>Blocked</label></div>
-      <div><div class="a-khata" ${u.khata ? "" : "hidden"}><label>Udhaar limit ₹<input type="number" data-u="khata_limit" min="0" step="1" inputmode="numeric" value="${u.khata_limit ?? ""}" placeholder="No limit"></label><p class="size">Udhaar to pay: ${rupees(u.owes)}</p>
+      <div><label class="a-tick"><input type="checkbox" data-u="verified" ${u.verified ? "checked" : ""}>Number checked</label><br><label class="a-tick"><input type="checkbox" data-u="blocked" ${u.blocked ? "checked" : ""}>Blocked</label></div>
+      <div><div class="a-khata"><label>Udhaar limit ₹<input type="number" data-u="khata_limit" min="0" step="1" inputmode="numeric" value="${u.khata_limit ?? ""}" placeholder="No limit"></label><p class="size">Udhaar to pay: ${rupees(u.owes)}</p>
         <input type="url" data-u="khata_link" value="${esc(u.khata_link)}" placeholder="Khatabook link (optional)" aria-label="Khatabook link for ${esc(u.name)}"></div></div>
       <div class="a-side">${u.app || window.localServer ? "" : `<a class="btn" href="${waTo(u.phone, `Hello ${u.name}, Ganpati Mart now has a free app. Open this link and tap Install: ${location.origin}/`)}" target="_blank" rel="noopener">Send app link</a>`}<button type="button" class="btn" data-a="pin">New PIN</button></div><p class="notice pin" role="status" hidden></p></li>`).join("") || `<li class="sub">${q ? "Nobody matches." : "No customers yet."}</li>`;
   };
   const savePerson = async (input) => {
-    const li = input.closest("[data-id]"), u = people.find((x) => x.id === li.dataset.id), box = li.querySelector('[data-u="khata"]'), seen = li.querySelector('[data-u="verified"]'), stop = li.querySelector('[data-u="blocked"]'), max = li.querySelector('[data-u="khata_limit"]'), link = li.querySelector('[data-u="khata_link"]');
-    const next = { khata: box.checked ? 1 : 0, khata_link: link.value.trim(), khata_limit: max.validity.badInput ? -1 : max.value === "" ? null : Number(max.value), verified: seen.checked ? 1 : 0, blocked: stop.checked ? 1 : 0 };
-    if (await run(() => api("PUT", "/admin/customers/" + u.id, next), `${u.name} ${next.blocked !== u.blocked ? (next.blocked ? "is blocked" : "can order again") : "saved"}`)) Object.assign(u, next); else { box.checked = !!u.khata; seen.checked = !!u.verified; stop.checked = !!u.blocked; link.value = u.khata_link; max.value = u.khata_limit ?? ""; }
-    li.querySelector(".a-khata").hidden = !u.khata;
+    const li = input.closest("[data-id]"), u = people.find((x) => x.id === li.dataset.id), seen = li.querySelector('[data-u="verified"]'), stop = li.querySelector('[data-u="blocked"]'), max = li.querySelector('[data-u="khata_limit"]'), link = li.querySelector('[data-u="khata_link"]');
+    const next = { khata_link: link.value.trim(), khata_limit: max.validity.badInput ? -1 : max.value === "" ? null : Number(max.value), verified: seen.checked ? 1 : 0, blocked: stop.checked ? 1 : 0 };
+    if (await run(() => api("PUT", "/admin/customers/" + u.id, next), `${u.name} ${next.blocked !== u.blocked ? (next.blocked ? "is blocked" : "can order again") : "saved"}`)) Object.assign(u, next); else { seen.checked = !!u.verified; stop.checked = !!u.blocked; link.value = u.khata_link; max.value = u.khata_limit ?? ""; }
   };
 
   // ---- orders ----
@@ -358,9 +358,9 @@
     : `<div class="a-bar"><span class="dot"></span><b>Shop is open${data.times ? ` until ${data.times.to}` : ""}</b><input id="a-closed" maxlength="120" placeholder="Message, like: Opens at 7 am" aria-label="Message to show while closed"><button type="button" class="btn" data-a="shut">Close the shop</button></div>`;
   const select = (id, label, any, options, now) => `<select id="${id}" aria-label="${label}"><option value="">${any}</option>${Object.entries(options).map(([k, v]) => `<option value="${k}" ${k === now ? "selected" : ""}>${v}</option>`).join("")}</select>`;
   const dateBox = (k, label) => `<label>${label}<input type="date" id="o-${k}" value="${look[k]}" max="${iso(dayNo())}"></label>`;
-  const filtered = () => !!(look.period !== "today" || look.time || look.pay || look.show || seek.trim());
+  const filtered = () => !!(look.period !== "today" || look.time || look.show || seek.trim());
   const more = () => orders.length > 0 && orders.length % 50 === 0;
-  const drawFilters = () => { $("o-filters").innerHTML = `${select("o-period", "Day", "Any day", PERIODS, look.period)}${look.period === "dates" ? dateBox("from", "From") + dateBox("to", "To") : ""}${select("o-time", "Order time", "Any time", TIMES, look.time)}${select("o-pay", "Payment", "All payments", PAYS, look.pay)}${select("o-show", "Paid or not", "Paid and not paid", { open: "Not paid" }, look.show)}`;
+  const drawFilters = () => { $("o-filters").innerHTML = `${select("o-period", "Day", "Any day", PERIODS, look.period)}${look.period === "dates" ? dateBox("from", "From") + dateBox("to", "To") : ""}${select("o-time", "Order time", "Any time", TIMES, look.time)}${select("o-show", "Paid or not", "Paid and not paid", PAIDS, look.show)}`;
     view.querySelectorAll('[data-a="day"]').forEach((b) => b.setAttribute("aria-pressed", b.dataset.v === look.period)); };
   const drawSound = () => { $("a-sound").innerHTML = `<button type="button" class="btn" data-a="sound">${soundOn() ? "Turn sound off" : "Turn on new order sound"}</button><span class="sub">${soundOn() ? "Rings for new orders while this page stays open." : "Off. Tap to hear a ring for each new order."}</span>`; };
   // Draws the page once, then only the parts that change, so typing and choosing are never interrupted.
@@ -383,7 +383,7 @@
   const timed = (list) => list.map((o) => ({ ...o, until: Date.now() + o.editFor * 1000 }));
   const listing = () => {
     const [from, to] = look.period ? span(look) : [];
-    return `/admin/orders?show=${look.show}&q=${encodeURIComponent(seek.trim())}&time=${look.time}&pay=${look.pay}${from < to ? `&from=${from}&to=${to}` : ""}`;
+    return `/admin/orders?show=${look.show}&q=${encodeURIComponent(seek.trim())}&time=${look.time}${from < to ? `&from=${from}&to=${to}` : ""}`;
   };
   const refreshOrders = async () => {
     const want = listing(), r = await run(() => api("GET", want));

@@ -12,7 +12,7 @@ const server = spawn("node", ["node_modules/wrangler/bin/wrangler.js", "dev", "-
 class Browser {
   jar = {};
   async go(method, path, body, headers = {}) {
-    if (/^\/api\/orders/.test(path) && body) body = { deliver: false, pay: "cod", ...body };
+    if (/^\/api\/orders/.test(path) && body) body = { deliver: false, ...body };
     const res = await fetch(BASE + path, { method, headers: { "x-store": "1", cookie: Object.entries(this.jar).map((e) => e.join("=")).join("; "), ...headers },
       body: body === undefined ? undefined : body instanceof Uint8Array ? body : JSON.stringify(body) });
     for (const c of res.headers.getSetCookie()) { const [k, v] = c.split(";")[0].split("="); v ? (this.jar[k] = v) : delete this.jar[k]; this.last = c; }
@@ -272,61 +272,61 @@ try {
     await admin.go("PUT", "/api/admin/open", { open: true });
     assert.equal((await a.go("POST", "/api/orders", { items })).status, 200);
   });
-  await test("paying: UPI only when set up, udhaar only for approved customers", async () => {
+  await test("paying: new orders are cash, whatever an older page sends", async () => {
     const items = [{ id: P[5].id, qty: 1 }];
-    assert.equal((await a.go("POST", "/api/orders", { items, pay: "upi" })).status, 400);
     assert.equal((await admin.go("PUT", "/api/admin/shop", { upi: "not a upi" })).status, 400);
     await admin.go("PUT", "/api/admin/shop", { upi: "shop@okaxis" });
-    assert.equal((await guest.go("GET", "/api/shop")).shop.upi, true);
-    const paid = await a.go("POST", "/api/orders", { items, pay: "upi" });
-    assert.equal(paid.upi, "shop@okaxis");
-    await admin.go("PUT", "/api/admin/orders/" + paid.order.no, { status: "done", total: paid.order.total });
+    assert.equal(JSON.stringify(await guest.go("GET", "/api/shop")).includes("okaxis"), false); // only for customers who owe something
+    for (const pay of ["upi", "khata", "free", undefined]) assert.equal((await a.go("POST", "/api/orders", { items, pay })).order.pay, "cod");
+    const { order } = await a.go("POST", "/api/orders", { items });
+    assert.equal((await a.go("GET", "/api/khata")).upi, "shop@okaxis");
+    await admin.go("PUT", "/api/admin/orders/" + order.no, { status: "done", total: order.total });
     assert.equal((await a.go("GET", "/api/orders")).orders[0].status, "done");
-    assert.equal((await a.go("POST", "/api/orders", { items, pay: "khata" })).status, 403);
-    assert.equal((await a.go("POST", "/api/orders", { items, pay: "free" })).status, 400);
     const { customers } = await admin.go("GET", "/api/admin/customers?q=asha");
     assert.equal(customers.length, 1);
-    assert.equal((await admin.go("PUT", "/api/admin/customers/" + customers[0].id, { khata: true, khata_link: "javascript:alert(1)" })).status, 400);
-    await admin.go("PUT", "/api/admin/customers/" + customers[0].id, { khata: true, khata_link: "https://khatabook.com/x" });
-    assert.equal((await a.go("GET", "/api/me")).user.verified, true);
-    assert.equal((await a.go("GET", "/api/me")).user.khataLink, "https://khatabook.com/x");
-    assert.equal((await a.go("POST", "/api/orders", { items, pay: "khata" })).status, 200);
-    assert.equal((await b.go("GET", "/api/me")).user.khata, false);
+    assert.equal((await admin.go("PUT", "/api/admin/customers/" + customers[0].id, { khata_link: "javascript:alert(1)" })).status, 400);
+    await admin.go("PUT", "/api/admin/customers/" + customers[0].id, { khata_link: "https://khatabook.com/x" });
+    const { user } = await a.go("GET", "/api/me");
+    assert.deepEqual([user.verified, user.khataLink], [true, "https://khatabook.com/x"]);
   });
   await test("udhaar limit holds, even with orders at the same moment", async () => {
     const at = "/api/admin/customers/", find = async (q) => (await admin.go("GET", "/api/admin/customers?q=" + q)).customers[0];
     const d = new Browser(), item = P[12], items = [{ id: item.id, qty: 1 }];
     await d.go("POST", "/api/signup", { name: "Dev", phone: "9000000002", pin: "394827" });
-    const { id } = await find("9000000002"), save = (x) => admin.go("PUT", at + id, { khata: true, khata_link: "", verified: true, ...x });
+    const { id } = await find("9000000002"), save = (x) => admin.go("PUT", at + id, { khata_link: "", verified: true, ...x });
     assert.equal((await save({ khata_limit: -5 })).status, 400);
     assert.equal((await save({ khata_limit: item.price * 2 })).status, 200);
-    const rs = await Promise.all([1, 2, 3, 4].map(() => d.go("POST", "/api/orders", { items, pay: "khata" })));
+    const rs = await Promise.all([1, 2, 3, 4].map(() => d.go("POST", "/api/orders", { items })));
     assert.deepEqual(rs.map((r) => r.status).sort(), [200, 200, 409, 409]);
     assert.equal((await find("9000000002")).owes, item.price * 2);
     const no = rs.find((r) => r.status === 200).order.no;
-    assert.match((await d.go("PUT", "/api/orders/" + no, { items: [{ id: item.id, qty: 2 }], pay: "khata" })).error, /udhaar limit/);
-    assert.equal((await d.go("PUT", "/api/orders/" + no, { items, pay: "khata", note: "same amount" })).status, 200);
-    const cash = (await d.go("POST", "/api/orders", { items, pay: "cod" })).order; // cash has no limit, but it counts until it is paid
+    assert.match((await d.go("PUT", "/api/orders/" + no, { items: [{ id: item.id, qty: 2 }] })).error, /udhaar limit/);
+    assert.equal((await d.go("PUT", "/api/orders/" + no, { items, note: "same amount" })).status, 200);
+    // Two are waiting and the limit is reached. A smaller limit still lets them make an order smaller, or keep it as it is.
+    await save({ khata_limit: 1 });
+    assert.equal((await d.go("PUT", "/api/orders/" + no, { items })).status, 200);
+    await save({ khata_limit: item.price * 2 });
+    assert.equal((await d.go("POST", "/api/orders", { items })).status, 409);
     await admin.go("PUT", "/api/admin/orders/" + no, { status: "done" });
-    assert.equal((await d.go("POST", "/api/orders", { items, pay: "khata" })).status, 409);
-    await admin.go("PUT", "/api/admin/orders/" + cash.no, { status: "done" });
-    assert.equal((await d.go("POST", "/api/orders", { items, pay: "khata" })).status, 200);
+    assert.equal((await d.go("POST", "/api/orders", { items })).status, 200);
     // Saving other things about the customer keeps the limit.
-    await admin.go("PUT", at + id, { khata: true, khata_link: "" });
+    await admin.go("PUT", at + id, { khata_link: "" });
     assert.equal((await find("9000000002")).khata_limit, item.price * 2);
     // Blocked: can still log in and see orders, but not place or change them.
     await save({ blocked: true });
     assert.equal((await d.go("POST", "/api/orders", { items })).status, 403);
     assert.equal((await d.go("PUT", "/api/orders/" + no, { items })).status, 403);
-    assert.equal((await d.go("GET", "/api/orders")).orders.length, 4);
+    assert.equal((await d.go("GET", "/api/orders")).orders.length, 3);
     await save({ blocked: false });
+    assert.equal((await d.go("POST", "/api/orders", { items })).status, 409); // still at the limit, until it is taken away
+    await save({ khata_limit: null });
     assert.equal((await d.go("POST", "/api/orders", { items })).status, 200);
   });
   await test("hisab: adding, part payment, advance, undo and double taps keep every rupee", async () => {
     const h = new Browser(), item = P[13], p = item.price, items = [{ id: item.id, qty: 1 }], day = Math.floor((Date.now() / 1000 + 19800) / 86400);
     await h.go("POST", "/api/signup", { name: "Hari", phone: "9000000009", pin: "394827" });
     const { id } = (await admin.go("GET", "/api/admin/customers?q=9000000009")).customers[0], at = "/api/admin/khata", limit = 500 + p;
-    await admin.go("PUT", "/api/admin/customers/" + id, { khata: true, khata_link: "", verified: true, khata_limit: limit });
+    await admin.go("PUT", "/api/admin/customers/" + id, { khata_link: "", verified: true, khata_limit: limit });
     let k = 0;
     const post = (kind, amount, x = {}) => admin.go("POST", at, { user: id, kind, amount, key: `hisab-test-key-${++k}`, ...x }), see = () => admin.go("GET", at + "/" + id);
     for (const bad of [0, -5, "x", 1e7]) assert.equal((await post("paid", bad)).status, 400);
@@ -343,9 +343,9 @@ try {
     const list = async (q = "") => (await admin.go("GET", at + q)).people.find((x) => x.id === id);
     assert.deepEqual([(await list()).owes, (await list("?till=" + (day - 50))).owes, (await list()).n], [300, 200, 2]);
     // The limit counts these amounts too.
-    const o = (await h.go("POST", "/api/orders", { items, pay: "khata" })).order;
+    const o = (await h.go("POST", "/api/orders", { items })).order;
     assert.equal((await post("add", 200, { note: "Counter" })).owes, 500 + p);
-    assert.match((await h.go("POST", "/api/orders", { items, pay: "khata" })).error, /udhaar limit/);
+    assert.match((await h.go("POST", "/api/orders", { items })).error, /udhaar limit/);
     // A part payment covers the oldest entry, and the rest waits.
     r = await post("paid", 250);
     assert.deepEqual([r.owes, r.extra, r.due.length, r.due[0].note], [250 + p, 50, 3, "Milk"]);
@@ -460,22 +460,22 @@ try {
       const r = await admin.go("GET", `/api/admin/report?from=${from}&to=${day + 1}`), want = live.reduce((s, o) => s + o.total, 0), fees = live.reduce((s, o) => s + o.fee, 0);
       assert.ok(fees > 0); // sales include delivery charges, the products' own sales don't
       assert.equal(Math.round(r.top.reduce((s, x) => s + x.sales, 0)), Math.round(want - fees));
-      for (const list of [r.days, r.hours, r.pays]) assert.equal(Math.round(list.reduce((s, x) => s + x.sales, 0)), Math.round(want));
+      for (const list of [r.days, r.hours, r.paid]) assert.equal(Math.round(list.reduce((s, x) => s + x.sales, 0)), Math.round(want));
       assert.equal(r.days.reduce((s, x) => s + x.orders, 0), live.length);
       assert.ok(r.cancelled >= 1);
       assert.equal(r.before.orders, 0);
     }
     for (const bad of [`from=${day}&to=${day}`, `from=${day - 366}&to=${day + 1}`, "from=x&to=y", `from=1.5&to=${day}`]) assert.equal((await admin.go("GET", "/api/admin/report?" + bad)).status, 400, bad);
-    // Filters: payments and order times each split the whole into parts that add up again.
+    // Filters: paid or not and order times each split the whole into parts that add up again.
     const get = (q) => admin.go("GET", `/api/admin/report?from=${day}&to=${day + 1}&` + q), sum = (r) => r.days.reduce((s, x) => s + x.orders, 0);
-    for (const [k, list] of [["pay", ["cod", "upi", "khata"]], ["time", ["morning", "afternoon", "evening", "night"]]]) {
+    for (const [k, list] of [["show", ["open", "paid"]], ["time", ["morning", "afternoon", "evening", "night"]]]) {
       const parts = await Promise.all(list.map((v) => get(`${k}=${v}`)));
       assert.equal(parts.reduce((s, r) => s + sum(r), 0), live.length, k);
       const lists = await Promise.all(list.map((v) => admin.go("GET", `/api/admin/orders?${k}=${v}`)));
       assert.deepEqual(lists.map((l) => l.orders.filter((o) => o.status !== "cancelled").length), parts.map(sum));
       for (const l of lists) { assert.equal(l.found.n, l.orders.length); assert.equal(l.found.cancelled, l.orders.filter((o) => o.status === "cancelled").length); }
     }
-    for (const v of ["constructor", "x' OR 1=1 --"]) assert.equal(sum(await get("time=" + encodeURIComponent(v) + "&pay=" + encodeURIComponent(v))), live.length);
+    for (const v of ["constructor", "x' OR 1=1 --"]) assert.equal(sum(await get("time=" + encodeURIComponent(v) + "&show=" + encodeURIComponent(v))), live.length);
     const most = await admin.go("GET", "/api/admin/most"), byQty = (await get("")).top.map((x) => x.qty).sort((x, y) => y - x);
     for (const k of ["today", "week", "month"]) assert.deepEqual(most[k].map((x) => x.qty), byQty.slice(0, 3));
     const { today } = await admin.go("GET", "/api/admin/orders");
