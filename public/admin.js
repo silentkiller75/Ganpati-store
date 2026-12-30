@@ -447,14 +447,32 @@
       cutter.postMessage(big.getContext("2d").getImageData(0, 0, big.width, big.height));
     } catch { end(null, true); }
   })));
-  // The product in the middle of a white square, with the same margin for all, so products look alike in the store.
+  // Lifts a photo taken in poor light, so that its brightest parts come close to white. Colours keep their balance.
+  const brighten = ({ data: d }) => {
+    const count = new Uint32Array(256);
+    let n = 0, top = 255;
+    for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 200) { count[Math.max(d[i], d[i + 1], d[i + 2])]++; n++; }
+    for (let seen = 0; top > 1 && (seen += count[top]) < n * 0.02;) top--;
+    const k = Math.min(1.3, 250 / top);
+    if (k > 1.02) for (let i = 0; i < d.length; i++) if (i % 4 < 3) d[i] *= k;
+  };
+  // The product standing on a white square like in a studio, with a soft shadow under it and the same margin for all.
   const onWhite = (cut) => {
-    const from = document.createElement("canvas"), c = document.createElement("canvas"), k = (700 * 0.86) / Math.max(cut.width, cut.height), w = cut.width * k, h = cut.height * k;
+    brighten(cut);
+    const from = document.createElement("canvas"), c = document.createElement("canvas"), k = (700 * 0.84) / Math.max(cut.width, cut.height), w = cut.width * k, h = cut.height * k, x = (700 - w) / 2, y = (700 - h) / 2 - 10;
     from.width = cut.width; from.height = cut.height; from.getContext("2d").putImageData(cut, 0, 0);
     c.width = c.height = 700;
-    const g = c.getContext("2d");
+    const g = c.getContext("2d"), foot = Math.max(1, Math.round(cut.height * 0.08));
     g.imageSmoothingQuality = "high";
-    g.fillStyle = "#fff"; g.fillRect(0, 0, 700, 700); g.drawImage(from, (700 - w) / 2, (700 - h) / 2, w, h);
+    g.fillStyle = "#fff"; g.fillRect(0, 0, 700, 700);
+    // The shadow has the shape of the product's foot, pressed flat: wide and faint, then narrow and dark where it touches
+    // the ground. It is drawn far outside the picture, so only its blur lands inside (Safari has no blur filter).
+    for (const [dark, blur, wide, tall, down] of [[0.32, 60, 1.04, 30, 8], [0.42, 28, 1, 16, 2], [0.6, 10, 0.96, 7, -1]]) {
+      g.shadowColor = `rgba(20,24,28,${dark})`; g.shadowBlur = blur; g.shadowOffsetX = 2000;
+      g.drawImage(from, 0, cut.height - foot, cut.width, foot, x - 2000 - (w * (wide - 1)) / 2, y + h - tall / 2 + down, w * wide, tall);
+    }
+    g.shadowColor = "transparent"; g.shadowOffsetX = 0;
+    g.drawImage(from, x, y, w, h);
     return c;
   };
   // editing.photo is a new photo that isn't uploaded yet: { original, cut, use: "cut" or "original", failed, note }.
