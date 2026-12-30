@@ -63,7 +63,7 @@ async function loadShop() {
 
 const closedText = () => esc("The shop is closed right now. " + (DB.shop.closed_note || "You can fill your cart and order later."));
 // Lines above every page. They are part of the page, so nothing jumps when they appear.
-const notices = (page) => (DB.shop.closed ? `<p class="notice shut" id="closed">${closedText()}</p>` : DB.pricesChecked ? "" : `<p class="notice" id="sample">Prices are being updated. The shop will confirm your total.</p>`)
+const notices = (page) => (DB.shop.closed ? `<p class="notice shut" id="closed">${closedText()}</p>` : "")
   + (editing && page !== "cart" ? `<p class="notice" id="editing">You are changing order ${editing.no}. <a href="#cart">See it and save</a></p>` : "");
 // Grey shapes shown while a page loads.
 const skeleton = (page) => `<div class="skeleton" aria-hidden="true"><i class="s-title"></i>${["orders", "cart", "account"].includes(page) ? `<ul class="orders">${`<li class="order"><i></i><i></i><i></i></li>`.repeat(2)}</ul>`
@@ -95,17 +95,18 @@ const sifted = () => {
   const list = listed.filter((p) => (!sift.offer || p.mrp > p.price) && (!sift.stock || p.stock !== "out"));
   return by ? list.sort(by) : list;
 };
-const found = () => { const list = sifted(); return `<p class="sub" role="status">${list.length ? things(list.length) : "Nothing matches these choices."}</p>${grid(list)}`; };
+const found = () => { const list = sifted(); return list.length ? grid(list) : `<p class="sub">Nothing matches these choices.</p>`; };
+const tally = () => things(sifted().length);
 const chip = (k, words) => `<button type="button" class="chip" data-act="sift" data-k="${k}" aria-pressed="${sift[k]}">${words}</button>`;
 const products = (list) => {
   listed = list;
   // A filter that would keep everything, or nothing, isn't offered.
   const some = (fn) => list.some(fn) && !list.every(fn), chips = (some((p) => p.mrp > p.price) ? chip("offer", "On offer") : "") + (some((p) => p.stock !== "out") ? chip("stock", "In stock") : "");
-  return `${list.length < 4 ? "" : `<div class="sift"><label><span class="sr">Sort by</span><select id="sort">${Object.entries(SORTS).map(([k, v]) => `<option value="${k}" ${k === sift.sort ? "selected" : ""}>${v}</option>`).join("")}</select></label>${chips}</div>`}<div id="found">${found()}</div>`;
+  return `<div class="sift"><p class="sub" id="tally" role="status">${tally()}</p>${list.length < 4 ? "" : `<label><span class="sr">Sort by</span><select id="sort">${Object.entries(SORTS).map(([k, v]) => `<option value="${k}" ${k === sift.sort ? "selected" : ""}>${v}</option>`).join("")}</select></label>${chips}`}</div><div id="found">${found()}</div>`;
 };
 // The cards slide to their new places where the browser can do that. Long lists on slow phones just change.
 function resift() {
-  const draw = () => { $("found").innerHTML = found(); }, name = () => { for (const c of $("found").querySelectorAll("[data-card]")) c.style.viewTransitionName = c.dataset.card; };
+  const draw = () => { $("tally").textContent = tally(); $("found").innerHTML = found(); }, name = () => { for (const c of $("found").querySelectorAll("[data-card]")) c.style.viewTransitionName = c.dataset.card; };
   if (!document.startViewTransition || calm.matches || listed.length > 30) return draw();
   name();
   document.startViewTransition(() => { draw(); name(); }).finished.finally(() => { for (const c of document.querySelectorAll("[data-card]")) c.style.viewTransitionName = ""; });
@@ -296,7 +297,7 @@ const cartPage = () => {
   if (editing && !cart.size) return `<h1>${title}</h1>${news}<div class="empty"><p>An order needs at least one item. To cancel it, message the shop.</p><a class="go" href="#store">Browse the store</a>${keep}</div>`;
   if (!cart.size && !wanted.size) return `<h1>Your cart</h1>${news}<div class="empty"><p>Your cart is empty.</p><a class="go" href="#store">Browse the store</a></div>`;
   return `<h1>${title}</h1>${news}<div class="cart"><ul class="lines">${lines()}</ul>
-  <aside class="bill"><p class="total"><span>Total</span><b>${rupees(total())}</b></p>${deliveryLine({ address: deliver ? null : "" })}${saved() > 0 ? `<p class="ok">You save ${rupees(saved())}</p>` : ""}
+  <aside class="bill"><p class="total"><span>Total</span><b>${rupees(total())}</b></p>${DB.pricesChecked ? "" : `<p class="hint" id="sample">Prices are being updated. The shop will confirm your total.</p>`}${deliveryLine({ address: deliver ? null : "" })}${saved() > 0 ? `<p class="ok">You save ${rupees(saved())}</p>` : ""}
     ${checkout()}
     <label for="note">Anything else?</label><textarea id="note" rows="3" maxlength="300" placeholder="A brand, a size, something not listed">${esc(note)}</textarea>
     ${DB.shop.closed ? `<p class="notice">${closedText()}</p>` : user ? `<button type="button" class="go" data-act="place">${editing ? "Save changes and send" : "Place order on WhatsApp"}</button><p class="error" id="error" role="alert"></p><p class="hint">${editing ? "Uses today's prices. WhatsApp opens with the new list. Press send there." : `WhatsApp opens with your order typed. Press send there.${DB.shop.editMinutes ? ` You can change it for ${DB.shop.editMinutes} ${DB.shop.editMinutes === 1 ? "minute" : "minutes"}.` : ""}`}</p>`
