@@ -224,6 +224,7 @@
         <h2 class="a-part">Home page banner</h2><label for="s-banner">Big words</label><input id="s-banner" name="banner" value="${esc(s.banner)}" maxlength="60" placeholder="10% off all atta this week"><p class="hint">Leave this empty and the store writes a line by itself. To choose the products shown there, turn on “Show at the top” in Products.</p>
         <label for="s-banner_note">Small line</label><input id="s-banner_note" name="banner_note" value="${esc(s.banner_note)}" maxlength="100" placeholder="Till Sunday">
         <label for="s-banner_to">Its button opens</label><select id="s-banner_to" name="banner_to">${[["", "Nothing, no button"], ["offers", "Everything on offer"], ...data.categories.map((c) => [c.id, c.name])].map(([k, v]) => `<option value="${esc(k)}" ${k === s.banner_to ? "selected" : ""}>${esc(v)}</option>`).join("")}</select><p class="hint">These are only words. To lower the prices too, set the discount in Products.</p><button class="go">Save</button></form>
+        <div class="panel"><h2>Festival wishes</h2><p>On these days the store changes its colours and greets people by itself. Your banner words still show, under the greeting. Changes here save by themselves.</p><div id="w-days">${wishDays()}</div></div>
         <div class="panel"><h2>Backup</h2><p>One file with all your products, photos, customers and orders. Keep it in Google Drive or on a computer, and don't share it: it holds your customers' details.</p><p class="sub" id="b-last">${backupLast()}</p><p class="sub" id="b-space">${spaceWords()}</p><button type="button" class="btn main" data-a="backup">Download backup</button></div>`);
     },
     async report() {
@@ -358,6 +359,11 @@
     ${o.pay === "upi" && o.status === "cancelled" ? `<p class="notice">If they already paid by UPI, return ${rupees(o.total)}.</p>` : ""}
     ${o.status === "cancelled" ? "" : `<label class="a-tick paid"><input type="checkbox" data-o="done" ${o.status === "done" ? "checked" : ""}>Paid</label>`}
     ${o.phone || o.status === "new" ? `<div class="a-jobs">${o.phone ? `<a class="btn${o.lacks.length && o.status === "new" ? " main" : ""}" href="${waTo(o.phone, updateText(o))}" target="_blank" rel="noopener">${o.lacks.length && o.status === "new" ? "Tell the customer" : "Send update"}</a>` : ""}${/^https:/.test(o.khata_link) ? `<a class="btn" href="${esc(o.khata_link)}" target="_blank" rel="noopener">Open Khatabook</a>` : ""}${o.status === "new" && o.items.length ? `<button type="button" class="btn" data-a="lacking" aria-expanded="${lacking === o.no}">${lacking === o.no ? "Close" : "Item not available"}</button>` : ""}${o.status === "new" ? `<button type="button" class="btn danger" data-a="cancel-order">Cancel order</button>` : ""}</div>` : ""}</li>`;
+  const wishesOff = () => new Set((data.shop.wishes_off || "").split(",").filter(Boolean));
+  const wishDays = () => {
+    const off = wishesOff(), none = off.has("*"), box = (id, name, on) => `<label class="a-front"><input type="checkbox" role="switch" data-f="wish" data-id="${id}" ${on ? "checked" : ""}>${name}</label>`;
+    return `${box("*", "<b>Wish people on festivals</b>", !none)}${none ? "" : `<ul class="a-wishes">${WISHES.all().filter((w) => w.day !== undefined).sort((a, b) => a.day - b.day).map((w) => `<li>${box(w.id, w.name, !off.has(w.id))}<span class="sub">${w.on ? "On now" : WISHES.when(w.day)}</span><button type="button" class="btn" data-a="wish" data-v="${w.id}" aria-label="See the ${w.name} look">See it</button></li>`).join("")}</ul><p class="hint">Eid can move by a day with the moon. You can also turn a day off here.</p>`}`;
+  };
   const openBar = () => data.shop.closed ? `<div class="a-bar shut"><span class="dot"></span><b>Shop is closed. No new orders.</b><button type="button" class="btn main" data-a="open">Open the shop</button></div>`
     : data.resting ? `<div class="a-bar shut"><span class="dot"></span><b>Closed for now. Opens by itself at ${data.times.from}.</b><span class="sub">Change the times in Shop details.</span></div>`
     : `<div class="a-bar"><span class="dot"></span><b>Shop is open${data.times ? ` until ${data.times.to}` : ""}</b><input id="a-closed" maxlength="120" placeholder="Message, like: Opens at 7 am" aria-label="Message to show while closed"><button type="button" class="btn" data-a="shut">Close the shop</button></div>`;
@@ -425,6 +431,14 @@
     view.querySelectorAll('[data-a="bulk"]').forEach((b) => { b.disabled = !picked.size; });
   };
   const queue = new Map(); // one save at a time per product, so quick edits can't overwrite each other
+  const changeWish = async (input) => {
+    const off = wishesOff(), id = input.dataset.id;
+    input.checked ? off.delete(id) : off.add(id);
+    const r = await run(() => api("PUT", "/admin/wishes", { off: [...off] }), input.checked ? "Turned on" : "Turned off");
+    if (!r) { input.checked = !input.checked; return; }
+    data.shop.wishes_off = r.off;
+    if (id === "*") { $("w-days").innerHTML = wishDays(); $("w-days").querySelector("input").focus(); }
+  };
   const shelf = new Map(); // the count each product had when it was switched off, in case that was a slip
   const saveRow = (p, done = `${p.name} saved`) => {
     const job = (queue.get(p.id) || Promise.resolve()).then(() => run(() => api("PUT", "/admin/products/" + p.id, p), done));
@@ -685,6 +699,7 @@
 
   // ---- events ----
   const acts = {
+    wish: (b) => { trying = b.dataset.v; location.hash = "store"; },
     tab: (b) => { tab = b.dataset.v; frame(); view.querySelector(`[data-v=${tab}]`).focus(); },
     logout: async () => { await run(() => api("POST", "/admin/logout", {})); data = null; login(); },
     "more-people": () => findPeople($("p-find").value, people.length),
@@ -815,6 +830,7 @@
     else if (t.id === "a-cat") { inCategory = t.value; rows(); }
     else if (t.id === "a-only") { only = t.value; rows(); }
     else if (t.id === "a-all") { shown().forEach((p) => (t.checked ? picked.add(p.id) : picked.delete(p.id))); rows(); }
+    else if (t.dataset.f === "wish") changeWish(t);
     else if (t.dataset.f) changeRow(t);
     else if (t.dataset.u) savePerson(t);
     else if (t.dataset.o === "done") {

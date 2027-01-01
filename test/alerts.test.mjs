@@ -175,4 +175,14 @@ await test("home page banner: saved, checked, and kept when an older admin page 
   assert.equal(kept(), "10% off <b>atta</b>");
   assert.equal((await go("guest", "PUT", "/api/admin/shop", { banner: "x" })).status, 401);
 });
+await test("festival wishes: the owner can switch days off, and shoppers' phones are told", async () => {
+  const off = (x) => go("owner", "PUT", "/api/admin/wishes", { off: x }), told = async () => (await go("guest", "GET", "/api/shop")).shop.wishes_off;
+  assert.equal(await told(), "");
+  assert.equal((await off(["holi", "eid", "holi"])).off, "holi,eid");
+  assert.equal(await told(), "holi,eid");
+  assert.equal((await off(["<b>"])).status, 400);
+  assert.equal((await go("guest", "PUT", "/api/admin/wishes", { off: ["*"] })).status, 401);
+  assert.equal(await told(), "holi,eid");
+  assert.equal((await off([])).off, "");
+});
 console.log("Alert checks passed.");

@@ -60,6 +60,7 @@ async function loadShop() {
   DB = await api("GET", "/shop");
   byId = new Map(DB.products.map((p) => [p.id, p]));
   guide = suggester(DB.products);
+  localStorage.setItem(OFF, DB.shop.wishes_off || ""); // so that the next visit opens in the right colours
   families = new Map();
   for (const p of DB.products) if (p.fam) families.set(p.fam, [...(families.get(p.fam) || []), p]);
   // What this order already holds is still theirs to keep.
@@ -82,7 +83,7 @@ const notices = (page) => (DB.shop.closed ? `<p class="notice shut" id="closed">
   + (editing && page !== "cart" ? `<p class="notice" id="editing">You are changing order ${editing.no}. <a href="#cart">See it and save</a></p>` : "");
 // Grey shapes shown while a page loads.
 const skeleton = (page) => `<div class="skeleton" aria-hidden="true"><i class="s-title"></i>${["orders", "cart", "account"].includes(page) ? `<ul class="orders">${`<li class="order"><i></i><i></i><i></i></li>`.repeat(2)}</ul>`
-  : page && page !== "store" ? `<ul class="cards">${`<li class="card"><i class="s-pic"></i><i></i><i></i></li>`.repeat(8)}</ul>` : `<section class="hero"></section>${toran()}<ul class="cats">${`<li><i class="tile"></i><i></i></li>`.repeat(16)}</ul>`}</div><p class="sr" role="status">Loading</p>`;
+  : page && page !== "store" ? `<ul class="cards">${`<li class="card"><i class="s-pic"></i><i></i><i></i></li>`.repeat(8)}</ul>` : `<section class="hero"></section>${garland(wish())}<ul class="cats">${`<li><i class="tile"></i><i></i></li>`.repeat(16)}</ul>`}</div><p class="sr" role="status">Loading</p>`;
 
 const count = () => [...cart.values()].reduce((a, b) => a + b, 0);
 const total = () => [...cart].reduce((sum, [id, q]) => sum + byId.get(id).price * q, 0);
@@ -165,17 +166,27 @@ const feed = (shown = []) => { // shown: what the page has already
   feeding = oneEach(all).filter((p) => !taken.has(p.fam || p.id));
   return feeding.length < 4 ? "" : `<section class="feed"><h2>${from.length ? "You may also like" : "More from the shop"}</h2><ul class="cards">${feeding.splice(0, 12).map(card).join("")}</ul>${feeding.length ? `<button type="button" class="go plain" data-act="more">Show more</button>` : ""}</section>`;
 };
+// The festival that the store wishes people today, if any. trying is the one that the owner is looking at from admin.
+let trying = "";
+const OFF = "ganpati-wishes-off";
+const wish = () => trying ? WISHES.all().find((w) => w.id === trying) : WISHES.now(DB.shop.wishes_off ?? localStorage.getItem(OFF) ?? "");
+const dress = (w) => {
+  document.body.dataset.wish = w?.look || "";
+  document.querySelector("meta[name=theme-color]").content = getComputedStyle(document.body).getPropertyValue("--sun").trim();
+};
+const garland = (w) => (w ? WISHES.garland(w) : toran());
 // The products that the owner put at the top of the home page, in the order they were chosen.
 const atTop = () => DB.products.filter((p) => p.front && p.stock !== "out").sort((a, b) => a.front - b.front);
 // The offer area on the home page: the owner's own words, or else a line that is true for any discount, large or small.
 const hero = () => {
   const { banner, banner_note: small, banner_to: to } = DB.shop, top = oneEach(atTop()), offers = oneEach(onOffer()).filter((p) => !top.length || p.front), c = DB.categories.find((x) => x.id === to);
-  const words = banner ? esc(banner) : offers.length ? "Save on your daily needs" : "From our shop to your door";
+  const w = wish(), line = `We deliver, or you collect.`;
+  const words = w ? w.en : banner ? esc(banner) : offers.length ? "Save on your daily needs" : "From our shop to your door";
   const button = c && banner ? `<a class="go" href="#${c.id}">Shop now</a>` : offers.length && (!banner || to === "offers") ? `<a class="go" href="#offers">${top.length ? "See all offers" : "See the offers"}</a>` : "";
   const list = top.length ? top : oneEach(c && banner ? inCat(c.id) : offers.length > 1 ? offers : known(DB.shop.best).length > 4 ? known(DB.shop.best) : DB.categories.slice(0, 5).flatMap((x) => inCat(x.id).slice(0, 1)));
   const photos = list.filter((p) => p.image).slice(0, 3), drawn = list.filter((p) => !p.image).slice(0, 5);
-  return `<section class="hero"><div><h1>${words}</h1><p>${banner && small ? esc(small) : `${banner || offers.length ? "" : "Groceries, snacks and everyday needs. "}We deliver, or you collect.`}</p>${button}</div>
-    <div class="hero-pic">${photos.length > (top.length ? 0 : 2) || !drawn.length ? `<div class="fan">${photos.map(productArt).join("")}</div>` : categoryArt({}, drawn)}</div></section>${toran()}`;
+  return `<section class="hero"${w ? ` data-day="${w.id}"` : ""}>${w ? WISHES.around(w) : ""}<div><h1>${words}</h1>${w ? `<p class="wish-hi" lang="hi">${w.hi}</p>` : ""}<p>${w && banner ? `<b>${esc(banner)}</b>${small ? `<br>${esc(small)}` : ""}` : banner && small ? esc(small) : `${banner || w || offers.length ? "" : "Groceries, snacks and everyday needs. "}${line}`}</p>${button}</div>
+    <div class="hero-pic">${photos.length > (top.length ? 0 : 2) || !drawn.length ? `<div class="fan">${photos.map(productArt).join("")}</div>` : categoryArt({}, drawn)}</div></section>${garland(w)}`;
 };
 const home = () => `${hero()}${notices("store")}${shelf("Buy again", known(user?.again))}${shelf("Best sellers", known(DB.shop.best).length > 3 ? known(DB.shop.best) : [])}
   <h2>Shop by category</h2><ul class="cats">${DB.categories.filter((c) => inCat(c.id).length).map((c) =>
@@ -500,6 +511,8 @@ let turn = 0;
 async function render() {
   const mine = ++turn, page = location.hash.slice(1), q = page === "find" ? query : "";
   document.body.classList.toggle("is-admin", page === "admin");
+  if (page === "admin") trying = "";
+  dress(page === "admin" ? null : wish());
   // The owner can put admin on the home screen as its own app. iPhones allow order alerts only there.
   const app = document.querySelector("link[rel=manifest]"), file = page === "admin" ? "admin.webmanifest" : "app.webmanifest";
   if (app && app.getAttribute("href") !== file) app.href = file;
@@ -729,7 +742,7 @@ document.addEventListener("click", (e) => {
   if (a && a.hash === (location.hash || "#store")) { e.preventDefault(); go(); }
 });
 
-if (location.hash !== "#admin") $("view").innerHTML = skeleton(location.hash.slice(1));
+if (location.hash !== "#admin") { dress(wish()); $("view").innerHTML = skeleton(location.hash.slice(1)); }
 (async () => {
   if (window.localServer) await window.localServer;
   try {

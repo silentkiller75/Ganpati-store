@@ -7,7 +7,7 @@
 :root{
   color-scheme:light;
   --bg:#fff; --card:#fff; --line:#e2e7e0; --field:#8a978e; --ink:#14251b; --soft:#55655b;
-  --sun:#ffc220; --green:#0a7a45; --deep:#075c33; --mint:#e9f7ee; --mint-line:#a9d9bd; --red:#c8203f; --peach:#fdecef;
+  --sun:#ffc220; --on:var(--ink); --tab:var(--sun); --green:#0a7a45; --deep:#075c33; --mint:#e9f7ee; --mint-line:#a9d9bd; --red:#c8203f; --peach:#fdecef;
   --edge:clamp(1rem,4vw,3rem); --big:Anek,Mukta,sans-serif; --ease:cubic-bezier(.2,.8,.2,1);
   --out:var(--edge); /* from the content to the screen's left edge */
 }
@@ -34,12 +34,12 @@ h1{font-size:1.75rem;line-height:1.15;letter-spacing:-.01em}
 h2{font-size:1.4rem;line-height:1.2}
 
 /* Header: one marigold field. On phones the name scrolls away and the search stays. */
-.top{position:sticky;top:0;z-index:4;background:var(--sun)}
+.top{position:sticky;top:0;z-index:4;background:var(--sun);color:var(--on)}
 .top-in{display:flex;align-items:center;gap:2.5rem;padding-block:.9rem}
 .top-in,main,footer{max-width:87rem;margin-inline:auto;padding-inline:var(--edge)}
 .brand{display:flex;align-items:baseline;gap:.6rem;text-decoration:none;font-size:1.7rem;line-height:1.2;white-space:nowrap;letter-spacing:-.01em}
 .brand-hi{font:700 1.1rem Mukta,sans-serif;letter-spacing:0}
-.search{position:relative;flex:1;min-width:0;display:flex;align-items:center;background:var(--card);border-radius:1rem}
+.search{color:var(--ink);position:relative;flex:1;min-width:0;display:flex;align-items:center;background:var(--card);border-radius:1rem}
 .search:focus-within{box-shadow:0 0 0 3px var(--ink)}
 .search label{display:grid;place-items:center;width:3.1rem;height:3.1rem;flex:none}
 .search svg{width:1.35rem}
@@ -71,6 +71,25 @@ main{padding-top:1.25rem;min-height:55vh}
 .fan img:nth-child(2){transform:translateY(-8%);z-index:1}
 .fan img:nth-child(3){transform:rotate(6deg)}
 .toran{position:relative;left:calc(var(--out)*-1);width:100vw;height:46px;margin:-3px 0 .75rem}
+
+/* Festival looks: the field's colour, the words on it and the drawings around the greeting */
+[data-wish=night]{--sun:#1c2556}
+[data-wish=fire]{--sun:#86290f}
+[data-wish=green]{--sun:#0b5a43}
+[data-wish=red]{--sun:#a31c2c}
+[data-wish=plum]{--sun:#43185c}
+:is([data-wish=night],[data-wish=fire],[data-wish=green],[data-wish=red],[data-wish=plum]){--on:#fff;--tab:#ffc220}
+[data-wish=sky]{--sun:#a9d8f7}
+[data-wish=india]{--sun:#ffa94d}
+[data-wish=pink]{--sun:#ffb3cf}
+[data-wish=saffron]{--sun:#ffb64d}
+.hero{color:var(--on)}
+[data-wish]:not([data-wish=""]) .toran{margin-top:0}
+:is([data-wish=night],[data-wish=fire],[data-wish=green],[data-wish=red],[data-wish=plum]) .hero .go{background:#ffc220;color:var(--ink)}
+.hero .wish-hi{font:700 1.35rem/1.35 Mukta,sans-serif}
+.wish-art{position:absolute;z-index:-1;inset:0 -.75rem;overflow:clip}
+.wish-art svg{position:absolute;width:var(--size);height:var(--size);transform:rotate(var(--turn));animation:wish .5s calc(var(--n)*.09s) var(--ease) backwards}
+@keyframes wish{from{opacity:0;transform:rotate(var(--turn)) scale(.4)}}
 
 /* Rows and grids of products */
 .head{display:flex;justify-content:space-between;align-items:baseline;gap:1rem}
@@ -299,7 +318,7 @@ dialog::backdrop{background:#14251b8c}
 .dock>*{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.2rem;min-width:4.75rem;min-height:4.4rem;border-radius:1rem;color:var(--soft);font-weight:700;font-size:.95rem;line-height:1.2;text-decoration:none}
 .dock svg{width:3.4rem;height:1.95rem;padding:.2rem 0;border-radius:1rem;transition:background-color .2s}
 .dock>:hover,.dock [aria-current]{color:var(--ink)}
-.dock [aria-current] svg{background:var(--sun)}
+.dock [aria-current] svg{background:var(--tab)}
 #badge{position:absolute;top:.3rem;left:calc(50% + .35rem);min-width:1.4rem;height:1.4rem;padding:0 .35rem;border-radius:.7rem;background:var(--red);color:#fff;font-size:.85rem;line-height:1.4rem;text-align:center}
 .cartbar{display:none}
 #getapp{position:fixed;z-index:3;right:1.25rem;bottom:1.25rem;width:min(24rem,calc(100vw - 1.5rem));background:var(--card);border-radius:1.25rem;box-shadow:0 14px 40px -10px #14251b80,0 0 0 1px var(--line);padding:1.1rem;display:grid;grid-template-columns:3.5rem minmax(0,1fr);gap:.5rem .9rem;align-items:center}
@@ -325,10 +344,10 @@ img.wait{background:linear-gradient(100deg,#e9ede7 35%,#f8faf7 50%,#e9ede7 65%) 
   .top-in,main,footer{max-width:none;margin-inline:max(0px,calc((100vw - 100rem)/2))}
   .top-in{gap:2rem}
   .dock{gap:.25rem;margin-right:-.75rem}
-  .dock>*{flex-direction:row;gap:.45rem;min-width:0;min-height:3.1rem;padding:0 .9rem;font-size:1.05rem;color:var(--ink);white-space:nowrap}
+  .dock>*{flex-direction:row;gap:.45rem;min-width:0;min-height:3.1rem;padding:0 .9rem;font-size:1.05rem;color:var(--on);white-space:nowrap}
   .dock svg{width:1.5rem;height:1.5rem;padding:0;border-radius:0}
-  .dock>:hover{background:#fff6}
-  .dock [aria-current]{background:#fff}
+  .dock>:hover{background:#fff6;color:var(--on)}
+  .dock [aria-current]{background:#fff;color:var(--ink)}
   .dock [aria-current] svg{background:none}
   #badge{top:.15rem;left:1.55rem}
   body{padding-bottom:3rem}
@@ -350,6 +369,8 @@ img.wait{background:linear-gradient(100deg,#e9ede7 35%,#f8faf7 50%,#e9ede7 65%) 
   .brand{height:3rem;align-items:center;font-size:1.5rem}
   .hero{min-height:12rem;padding-top:.4rem;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:.5rem;margin-top:-1rem}
   main{padding-top:1rem}
+  .wish-art svg{scale:.8}
+  .wish-art svg:nth-child(n+4){display:none}
   .hero p{font-size:1rem;line-height:1.3;margin-top:.4rem}
   .hero .go{min-height:2.75rem;padding:.5rem 1rem;margin-top:.7rem;font-size:1.05rem}
   .hero-pic svg{height:10.5rem}
@@ -384,4 +405,4 @@ img.wait{background:linear-gradient(100deg,#e9ede7 35%,#f8faf7 50%,#e9ede7 65%) 
 }
 @media (max-width:44rem){@starting-style{#sheet[open],#sheet.is-cart[open]{opacity:1;transform:translateY(100%)}}}
 @media (max-width:22rem){.hero{grid-template-columns:minmax(0,1.6fr) minmax(0,1fr)}.brand-hi{display:none}}
-@media (prefers-reduced-motion:reduce){*,*::before,*::after,::backdrop{transition:none!important}.skeleton i,img.wait{animation:none}:is(.add,.want,.go,.btn,.chip,.cats a,.dock a,.cartbar,.more):active,.cats a:hover .tile svg{transform:none}.card:hover .pic>*{scale:none}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after,::backdrop{transition:none!important}.skeleton i,img.wait,.wish-art svg{animation:none}:is(.add,.want,.go,.btn,.chip,.cats a,.dock a,.cartbar,.more):active,.cats a:hover .tile svg{transform:none}.card:hover .pic>*{scale:none}}
