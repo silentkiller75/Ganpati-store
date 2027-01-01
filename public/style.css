@@ -95,6 +95,9 @@ main{padding-top:1.25rem;min-height:55vh}
 .head{display:flex;justify-content:space-between;align-items:baseline;gap:1rem}
 .head a{font-weight:700;color:var(--green);text-underline-offset:3px;padding-block:.6rem;margin-block:-.6rem;white-space:nowrap}
 .row-of{margin:0 0 1.5rem}
+.usual{display:flex;flex-wrap:wrap;align-items:center;gap:.75rem 1.5rem;background:var(--card);border:1px solid var(--line);border-radius:1.25rem;padding:1.1rem 1.25rem;margin:0 0 1.75rem}
+.usual>div{flex:1 1 16rem}.usual p{margin-top:.2rem}
+.usual .go{flex:0 1 auto;width:auto;margin:0}
 .cats+.row-of{margin-top:2.25rem}
 .cards{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:1.75rem 1.1rem;margin-top:1rem}
 .cards.row{display:flex;gap:.9rem;overflow-x:auto;scroll-snap-type:x proximity;scrollbar-width:none;margin:.75rem calc(var(--edge)*-1) 0;padding:.25rem var(--edge)}

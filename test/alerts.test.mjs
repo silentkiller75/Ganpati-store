@@ -145,6 +145,15 @@ await test("report puts each order in the right Indian day and hour", async () =
   assert.equal(sales(await go("owner", "GET", `/api/admin/report?from=${day + 1}&to=${day + 2}`)), 0);
   assert.equal((await go("owner", "GET", `/api/admin/report?from=${day + 1}&to=${day + 2}`)).before.sales, 1023);
 });
+await test("habits: each customer's own buying days, without cancelled orders or anyone else's", async () => {
+  db.run("DELETE FROM orders");
+  const t = Math.floor(Date.now() / 1000), today = Math.floor((t + 19800) / 86400), id = db.exec("SELECT id FROM users WHERE name = 'Asha'")[0].values[0][0];
+  const buy = (who, ago, items, status = "new") => db.run("INSERT INTO orders (user_id, name, phone, items, total, status, created) VALUES (?, 'X', '9', ?, 1, ?, ?)", [who, JSON.stringify(items.map(([id, qty]) => ({ id, name: id, size: "", price: 1, qty }))), status, t - ago * 86400]);
+  buy(id, 9, [["eggs", 2]]); buy(id, 6, [["eggs", 2], ["sugar", 1]]); buy(id, 3, [["eggs", 1]]); buy(id, 3, [["eggs", 3]]); buy(id, 1, [["poha", 1]], "cancelled"); buy("other", 1, [["jaggery", 1]]);
+  const { user } = await go("asha", "GET", "/api/me");
+  assert.deepEqual(user.habits, [["eggs", 3, today - 9, today - 3, 2], ["sugar", 1, today - 6, today - 6, 1]]);
+  assert.deepEqual(user.again, ["eggs", "sugar"]);
+});
 await test("best sellers come from real orders, without cancelled ones or anyone's details", async () => {
   db.run("DELETE FROM orders");
   const t = Math.floor(Date.now() / 1000), add = (items, status, when) => db.run("INSERT INTO orders (user_id, name, phone, items, total, status, created) VALUES ('x', 'X', '', ?, 1, ?, ?)", [JSON.stringify(items.map(([id, qty]) => ({ id, name: id, size: "", price: 1, qty }))), status, when]);

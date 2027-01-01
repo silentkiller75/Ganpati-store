@@ -141,10 +141,39 @@ const shelf = (title, all, link = "", list = oneEach(all)) => (list.length ? `<s
 const SEEN = "ganpati-seen";
 const seen = () => { try { return JSON.parse(localStorage.getItem(SEEN)) || []; } catch { return []; } };
 const keepSeen = (list) => { try { localStorage.setItem(SEEN, JSON.stringify(list.slice(0, 20))); } catch {} };
-const goesWith = (from, count) => guide.goesWith(from, { together: DB.shop.together, usual: user?.again, best: DB.shop.best, count });
+// What was suggested on earlier days but never opened or added moves back a little each day, so the rows don't go stale.
+// Also kept on this phone only. now: suggested today, n: on how many earlier days.
+const PASSED = "ganpati-passed", indianDay = () => Math.floor((Date.now() / 1000 + 19800) / 86400);
+const noneYet = () => ({ day: indianDay(), now: [], n: {} });
+let passed = noneYet();
+try { passed = { ...passed, ...JSON.parse(localStorage.getItem(PASSED)) }; } catch {}
+const keepPassed = (x) => { passed = x; try { localStorage.setItem(PASSED, JSON.stringify(x)); } catch {} };
+const one = (p) => p.fam || p.id;
+const suggested = (list) => {
+  const day = indianDay(), n = { ...passed.n };
+  if (day !== passed.day) for (const id of passed.now) n[id] = (n[id] || 0) + 1;
+  keepPassed({ day, now: [...new Set([...(day === passed.day ? passed.now : []), ...list.slice(0, 4).map(one)])].slice(-80), n: Object.fromEntries(Object.entries(n).slice(-200)) });
+};
+const chosen = (p) => { const { [one(p)]: _, ...n } = passed.n; keepPassed({ ...passed, now: passed.now.filter((id) => id !== one(p)), n }); };
+const tired = (p) => 0.85 ** Math.min(6, passed.n[one(p)] || 0);
+// What this customer buys again and again, most likely now first: see habitsOf in suggest.js.
+const habits = () => habitsOf(user?.habits, indianDay()).filter((h) => known([h.id]).length);
+const usual = () => known(habits().map((h) => h.id)).slice(0, 12);
+const usualNow = () => habits().filter((h) => h.due && !cart.has(h.id)).slice(0, 6).map((h) => [byId.get(h.id), Math.min(h.qty, byId.get(h.id).max)]);
+const usualBox = () => {
+  const list = usualNow();
+  return list.length < 2 ? "" : `<section class="usual"><div><h2>Time for your usual?</h2><p>${list.map(([p, q]) => `${q}\u00a0x\u00a0${esc(p.name)}${p.size ? ` ${esc(p.size)}` : ""}`).join(", ")}</p></div><button type="button" class="go" data-act="usual">Add all, ${rupees(list.reduce((n, [p, q]) => n + p.price * q, 0))}</button></section>`;
+};
+const goesWith = (from, count) => guide.goesWith(from, { together: DB.shop.together, usual: usual().map((p) => p.id), best: DB.shop.best, tired, count });
+// What this customer seems to like, from what they buy, what is in the cart and what they opened. Nothing known: undefined.
+const taste = () => {
+  const mine = habits(), most = mine[0]?.score || 1, from = [...mine.map((h) => [byId.get(h.id), h.score / most]), ...inCart().map(([p]) => [p, 0.7]), ...known(seen()).map((p, i) => [p, 0.5 * 0.85 ** i])];
+  return from.length ? guide.tasteFor(from) : undefined;
+};
+const myOffers = () => { const t = taste(), n = new Map(); if (!t) return onOffer(); const all = onOffer(); for (const p of all) n.set(p, percent(p) * (0.4 + t(p)) * tired(p)); return all.sort((a, b) => n.get(b) - n.get(a)); };
 // The last thing put in the cart counts most.
 const inCart = () => [...cart.keys()].map((id, i) => [byId.get(id), 1 + i / cart.size]);
-const few = (title, list) => (list.length > 2 ? shelf(title, list) : "");
+const few = (title, list) => { if (list.length < 3) return ""; suggested(list); return shelf(title, list); };
 // For a list of products, such as a category or what a search found: what goes with the main kinds in it.
 const pairsWell = (list) => {
   const kinds = new Map();
@@ -156,14 +185,16 @@ const pairsWell = (list) => {
 // bought, then best sellers, then something from every category, which starts elsewhere each day.
 let feeding = [];
 const feed = (shown = []) => { // shown: what the page has already
-  const looked = known(seen()), usual = known(user?.again), from = [...inCart(), ...looked.slice(0, 8).map((p, i) => [p, 0.9 * 0.85 ** i]), ...usual.slice(0, 6).map((p, i) => [p, 0.5 * 0.9 ** i])];
+  const looked = known(seen()), from = [...inCart(), ...looked.slice(0, 8).map((p, i) => [p, 0.9 * 0.85 ** i]), ...usual().slice(0, 6).map((p, i) => [p, 0.5 * 0.9 ** i])];
   const likely = goesWith(from, 24), again = looked.filter((p) => !cart.has(p.id)), good = known(DB.shop.best);
   const shelves = DB.categories.map((c) => inCat(c.id).filter((p) => p.stock !== "out")).filter((l) => l.length), day = Math.floor(Date.now() / DAY), mixed = [];
   for (let i = 0; shelves.some((l) => i < l.length); i++) shelves.forEach((_, j) => { const l = shelves[(j + day) % shelves.length]; if (i < l.length) mixed.push(l[(i + day) % l.length]); });
-  const lists = [likely, again, likely, good, mixed], at = new Map(), all = [];
+  const t = taste(), own = new Set(habits().map((h) => one(byId.get(h.id)))), liked = t ? DB.products.filter((p) => p.stock !== "out" && !own.has(one(p))).map((p) => [p, t(p) * tired(p)]).filter((x) => x[1] > 0.3).sort((a, b) => b[1] - a[1]).map((x) => x[0]) : [];
+  const lists = [likely, again, likely, liked, good, mixed], at = new Map(), all = [];
   for (let round = 0; round < DB.products.length; round++) for (const l of lists) { const i = at.get(l) || 0; if (l[i]) { all.push(l[i]); at.set(l, i + 1); } }
   const taken = new Set([...shown, ...[...cart.keys()].map((id) => byId.get(id))].map((p) => p.fam || p.id));
   feeding = oneEach(all).filter((p) => !taken.has(p.fam || p.id));
+  if (from.length) suggested(feeding);
   return feeding.length < 4 ? "" : `<section class="feed"><h2>${from.length ? "You may also like" : "More from the shop"}</h2><ul class="cards">${feeding.splice(0, 12).map(card).join("")}</ul>${feeding.length ? `<button type="button" class="go plain" data-act="more">Show more</button>` : ""}</section>`;
 };
 // The festival that the store wishes people today, if any. trying is the one that the owner is looking at from admin.
@@ -188,10 +219,10 @@ const hero = () => {
   return `<section class="hero"${w ? ` data-day="${w.id}"` : ""}>${w ? WISHES.around(w) : ""}<div><h1>${words}</h1>${w ? `<p class="wish-hi" lang="hi">${w.hi}</p>` : ""}<p>${w && banner ? `<b>${esc(banner)}</b>${small ? `<br>${esc(small)}` : ""}` : banner && small ? esc(small) : `${banner || w || offers.length ? "" : "Groceries, snacks and everyday needs. "}${line}`}</p>${button}</div>
     <div class="hero-pic">${photos.length > (top.length ? 0 : 2) || !drawn.length ? `<div class="fan">${photos.map(productArt).join("")}</div>` : categoryArt({}, drawn)}</div></section>${garland(w)}`;
 };
-const home = () => `${hero()}${notices("store")}${shelf("Buy again", known(user?.again))}${shelf("Best sellers", known(DB.shop.best).length > 3 ? known(DB.shop.best) : [])}
+const home = () => `${hero()}${notices("store")}${usualBox()}${shelf("Buy again", usual())}${shelf("Best sellers", known(DB.shop.best).length > 3 ? known(DB.shop.best) : [])}
   <h2>Shop by category</h2><ul class="cats">${DB.categories.filter((c) => inCat(c.id).length).map((c) =>
   `<li><a href="#${c.id}"><span class="tile" style="--tint:${esc(c.tint)}">${categoryArt(c, oneEach(inCat(c.id)))}</span>${esc(c.name)}</a></li>`).join("")}</ul>
-  ${onOffer().length ? `<div class="deals row">${shelf("Offers", onOffer(), `<a href="#offers">See all</a>`)}</div>` : ""}${feed()}${installPanel()}`;
+  ${onOffer().length ? `<div class="deals row">${shelf("Offers", myOffers(), `<a href="#offers">See all</a>`)}</div>` : ""}${feed()}${installPanel()}`;
 // Every category page has the others one tap away.
 const rail = (id) => `<nav class="rail" aria-label="Categories"><a href="#store">All</a>${onOffer().length ? `<a href="#offers" ${id === "offers" ? `aria-current="page"` : ""}>Offers</a>` : ""}${DB.categories.filter((c) => inCat(c.id).length).map((c) => `<a href="#${c.id}" ${c.id === id ? `aria-current="page"` : ""}>${esc(c.name)}</a>`).join("")}</nav>`;
 const category = (c) => `${rail(c.id)}<h1>${esc(c.name)}</h1>${products(inCat(c.id))}${pairsWell(inCat(c.id))}`;
@@ -304,7 +335,7 @@ function pickSize(p) {
   (sheet.open ? sheet.querySelector("[role=status]") : $("live")).textContent = `${p.size}, ${rupees(p.price)}`;
 }
 function openSheet(next) {
-  if (next.id) keepSeen([next.id, ...seen().filter((id) => id !== next.id)]);
+  if (next.id) { keepSeen([next.id, ...seen().filter((id) => id !== next.id)]); chosen(byId.get(next.id)); }
   if (!showing) try { history.pushState({ sheet: 1 }, ""); } catch {}
   showing = next;
   drawSheet();
@@ -433,7 +464,7 @@ async function ordersPage() {
 // ---- account ----
 let mode = "signup";
 const needLogin = (next) => { afterLogin = next; return loginPage(); };
-const privacy = `<details class="privacy"><summary>What the shop keeps about you</summary><p>Your name, mobile number, delivery address and orders. The shop uses them to deliver your orders and keep its accounts, and to suggest things you may like. What is often bought together is shown to everyone, without names. The products you open are remembered on this phone only. The shop also sees whether you have the app. Other customers can't see them. Your PIN is stored scrambled, so the shop can't read it. To correct something, or to ask about your details, message the shop.</p></details>`;
+const privacy = `<details class="privacy"><summary>What the shop keeps about you</summary><p>Your name, mobile number, delivery address and orders. The shop uses them to deliver your orders and keep its accounts, and to suggest things you may like. What is often bought together is shown to everyone, without names. The products you open, and the suggestions you pass by, are remembered on this phone only. The shop also sees whether you have the app. Other customers can't see them. Your PIN is stored scrambled, so the shop can't read it. To correct something, or to ask about your details, message the shop.</p></details>`;
 const loginPage = () => `<form class="panel" id="login"><h1>${mode === "signup" ? "Create your account" : "Log in"}</h1>
   <div class="tabs"><button type="button" data-act="mode" data-mode="signup" aria-pressed="${mode === "signup"}">I'm new</button><button type="button" data-act="mode" data-mode="login" aria-pressed="${mode === "login"}">I have an account</button></div>
   ${mode === "signup" ? `<label for="f-name">Name</label><input id="f-name" name="name" autocomplete="name" maxlength="60" required>` : ""}
@@ -565,6 +596,12 @@ const sure = (b, words) => {
 const actions = {
   retry: () => location.reload(),
   sift: (b) => { const k = b.dataset.k; sift[k] = !sift[k]; b.setAttribute("aria-pressed", sift[k]); resift(); },
+  async usual() {
+    const list = usualNow();
+    for (const [p, q] of list) cart.set(p.id, q);
+    save(); badge(); await render(); $("view").focus({ preventScroll: true });
+    $("live").textContent = `${things(list.length)} added to your cart`;
+  },
   login: () => { afterLogin = "cart"; goTo("account"); },
   mode: (b) => { mode = b.dataset.mode; const phone = $("f-phone").value; $("view").innerHTML = notices() + loginPage(); $("f-phone").value = phone; $("view").querySelector(`[data-mode=${mode}]`).focus(); },
   clear: (b) => { if (sure(b, "Tap again to empty")) { emptyCart(); render(); $("view").focus(); } },
@@ -635,12 +672,12 @@ const actions = {
   async install() { const p = installer; installer = null; await p.prompt(); render(); },
   async logout() { await api("POST", "/logout", {}); signedOut(); },
 };
-function signedOut() { user = null; elsewhere = false; editing = null; justPlaced = null; sent = null; who = ""; mode = "login"; deliver = true; address = ""; upi = ""; orders = []; emptyCart(); keepFinds([]); keepSeen([]); showUser(); goTo("store"); }
+function signedOut() { user = null; elsewhere = false; editing = null; justPlaced = null; sent = null; who = ""; mode = "login"; deliver = true; address = ""; upi = ""; orders = []; emptyCart(); keepFinds([]); keepSeen([]); keepPassed(noneYet()); showUser(); goTo("store"); }
 const markApp = () => { if (installed() && user && !user.app) api("POST", "/app", {}).then(() => { if (user) user.app = true; }).catch(() => {}); };
 // On a shared phone, the next person must not get the last person's address, note or half-changed order.
 const useAddress = () => {
   if (!user) return;
-  if (who && who !== user.phone) { if (editing) stopEdit(); address = note = ""; sent = null; keepFinds([]); keepSeen([]); }
+  if (who && who !== user.phone) { if (editing) stopEdit(); address = note = ""; sent = null; keepFinds([]); keepSeen([]); keepPassed(noneYet()); }
   who = user.phone; address ||= user.address;
   save();
 };
@@ -667,7 +704,7 @@ const press = async (e) => {
   const from = b.closest("[data-card]")?.querySelector(".pic>*, .thumb>*");
   for (const slot of document.querySelectorAll("[data-ctl]")) if (slot.dataset.ctl === id) slot.innerHTML = control(p);
   badge();
-  if (act === "add") fly(from);
+  if (act === "add") { chosen(p); fly(from); }
   if (showing?.cart) cart.size || wanted.size ? drawSheet() : closeSheet();
   if (location.hash === "#cart") await render();
   // Keep keyboard focus on the same product after its buttons are redrawn.

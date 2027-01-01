@@ -81,6 +81,15 @@ fruit: apples?, orange, mango, grapes, papaya, guava, pomegranate, fruits? | mil
   const [, kind, words, goes] = /^(\w+): (.+) \| (.+)$/.exec(line);
   return [kind, { test: new RegExp(`(^|[^a-z])(${words.split(", ").join("|")})(?![a-z])`), goes: goes.split(" ") }];
 }));
+// What one customer buys again and again. habits: [id, on how many days, first day, last day, how many each time], from
+// the server. What was bought often and lately counts most. After three times the usual gap is known too: something
+// bought every 3 days comes first when 3 days have passed (due), and waits a little when it was bought yesterday.
+// Something that stopped long ago isn't due any more.
+const habitsOf = (habits, today) => (habits || []).map(([id, times, first, last, qty]) => {
+  const since = today - last, every = times > 2 ? (last - first) / (times - 1) : 0;
+  const due = every > 0 && since >= Math.max(1, Math.floor(every * 0.85)) && since <= Math.max(5, every * 3);
+  return { id, qty: Math.max(1, qty), due, every, score: times * 0.5 ** (since / 30) * (due ? 1.6 : every && since < every / 2 ? 0.5 : 1) };
+}).sort((a, b) => b.score - a.score);
 const suggester = (products) => {
   const plain = (p) => p.name.toLowerCase().replace(/['’]/g, ""), kinds = new Map(), common = {};
   for (const p of products) {
@@ -91,9 +100,10 @@ const suggester = (products) => {
   // A name that says nothing ("Special 200 g") counts as what its category mostly holds.
   const kindOf = (p) => kinds.get(p.id) || Object.entries(common[p.cat] || {}).sort((a, b) => b[1] - a[1])[0]?.[0] || "";
   // from: [product, how much it counts], such as what is in the cart. together: what customers really bought in one
-  // order, from the server. usual and best: ids, first ones first. Gives products that go with these, best first,
+  // order, from the server. usual and best: ids, first ones first. tired: how much less a product counts because this
+  // customer passed it by on earlier visits. Gives products that go with these, best first,
   // mixed so that the row isn't five kinds of bread.
-  const goesWith = (from, { together = {}, usual = [], best = [], count = 12 } = {}) => {
+  const goesWith = (from, { together = {}, usual = [], best = [], tired = () => 1, count = 12 } = {}) => {
     const has = new Set(from.map(([p]) => p.fam || p.id)), hasKinds = new Set(from.map(([p]) => kindOf(p))), score = new Map();
     const add = (p, n) => { if (p.stock !== "out" && !has.has(p.fam || p.id)) score.set(p, (score.get(p) || 0) + n); };
     const byId = new Map(products.map((p) => [p.id, p])), byKind = new Map();
@@ -104,8 +114,8 @@ const suggester = (products) => {
     }
     const one = new Map();
     for (const [p, n] of score) {
-      const extra = (usual.includes(p.id) ? 0.3 : 0) + (best.includes(p.id) ? 0.2 : 0) + Math.min(0.2, (1 - p.price / p.mrp) * 0.5) + (p.image ? 0.1 : 0), had = one.get(p.fam || p.id);
-      if (!had || n + extra > had[1]) one.set(p.fam || p.id, [p, n + extra]);
+      const extra = (usual.includes(p.id) ? 0.3 : 0) + (best.includes(p.id) ? 0.2 : 0) + Math.min(0.2, (1 - p.price / p.mrp) * 0.5) + (p.image ? 0.1 : 0), sum = (n + extra) * tired(p), had = one.get(p.fam || p.id);
+      if (!had || sum > had[1]) one.set(p.fam || p.id, [p, sum]);
     }
     const left = [...one.values()].sort((a, b) => b[1] - a[1]), out = [], seen = {};
     while (left.length && out.length < count) {
@@ -116,6 +126,13 @@ const suggester = (products) => {
     }
     return out;
   };
-  return { kindOf, goesWith };
+  // How much each product is to this customer's taste, from 0 to 1. from: as above, what they bought, opened or chose.
+  const tasteFor = (from) => {
+    const kind = {}, cat = {}, add = (o, k, n) => { if (k) o[k] = (o[k] || 0) + n; };
+    for (const [p, n] of from) { add(kind, kindOf(p), n); add(cat, p.cat, n); }
+    const top = (o) => Math.max(1e-9, ...Object.values(o)), k = top(kind), c = top(cat);
+    return (p) => 0.7 * ((kind[kindOf(p)] || 0) / k) + 0.3 * ((cat[p.cat] || 0) / c);
+  };
+  return { kindOf, goesWith, tasteFor };
 };
-if (typeof module !== "undefined") module.exports = { KINDS, suggester }; // for the tests
+if (typeof module !== "undefined") module.exports = { KINDS, habitsOf, suggester }; // for the tests

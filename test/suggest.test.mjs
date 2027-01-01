@@ -5,7 +5,7 @@ import { PRODUCTS } from "../src/seed.js";
 
 const box = { exports: {} };
 new Function("module", readFileSync("public/suggest.js", "utf8"))(box);
-const { KINDS, suggester } = box.exports;
+const { KINDS, habitsOf, suggester } = box.exports;
 const all = PRODUCTS.map((p) => ({ fam: "", stock: "in", image: "", price: p.mrp, ...p })), one = (id) => all.find((p) => p.id === id);
 const shop = (extra = []) => suggester([...all, ...extra]), names = (list) => list.map((p) => p.id);
 const made = (name, cat = "chips", x = {}) => ({ id: name, name, cat, size: "", mrp: 10, price: 10, fam: "", stock: "in", image: "", ...x });
@@ -39,6 +39,22 @@ assert.deepEqual(shop().goesWith([]), []);
 // A mixed row: not one kind after another.
 const kinds = shop().goesWith([[one("tata-tea-gold"), 1]], { count: 4 }).map((p) => shop().kindOf(p));
 assert.equal(new Set(kinds).size, 4);
+
+// Habits: bought every 3 days and 3 days ago is due, yesterday isn't yet, and what stopped long ago isn't any more.
+const today = 20000, habits = (list) => habitsOf(list, today);
+const [first, ...rest] = habits([["new", 1, today - 2, today - 2, 1], ["fresh", 5, today - 13, today - 1, 1], ["due", 5, today - 15, today - 3, 2], ["old", 5, today - 212, today - 200, 1]]);
+assert.deepEqual([first.id, first.due, first.qty], ["due", true, 2]);
+assert.deepEqual(rest.map((h) => [h.id, h.due]), [["fresh", false], ["new", false], ["old", false]]);
+assert.ok(!habits([["twice", 2, today - 10, today - 5, 1]])[0].due); // two times is no habit yet
+assert.ok(!habits([["today", 4, today - 9, today, 1]])[0].due);
+assert.deepEqual(habitsOf(undefined, today), []);
+
+// Taste: the kinds and categories this customer goes for. What they keep passing by moves back.
+const likes = shop().tasteFor([[one("lays-classic-salted"), 1]]);
+assert.ok(likes(one("kurkure-masala-munch")) > likes(one("harpic-toilet-cleaner")));
+assert.equal(shop().tasteFor([])(one("sugar")), 0);
+const before = names(shop().goesWith([[one("amul-taaza-toned-milk"), 1]], { count: 8 }));
+assert.notEqual(names(shop().goesWith([[one("amul-taaza-toned-milk"), 1]], { count: 8, tired: (p) => (p.id === before[0] ? 0.38 : 1) }))[0], before[0]);
 
 // Discount labels: never more than is true.
 const app = readFileSync("public/app.js", "utf8"), [percent, offer] = new Function(`const rupees = (n) => "₹" + n; ${app.match(/^const percent = .*$/m)[0]} ${app.match(/^const offer = .*$/m)[0]} return [percent, offer];`)();

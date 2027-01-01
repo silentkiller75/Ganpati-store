@@ -172,9 +172,11 @@ async function userOf(req, env) {
 }
 // With what this customer buys most often, from their last 10 orders, so the store can offer it again.
 async function userWithUsual(env, u) {
-  const r = await env.DB.prepare(`SELECT json_extract(i.value,'$.id') AS id FROM (SELECT no, items FROM orders WHERE user_id = ? AND status <> 'cancelled' ORDER BY no DESC LIMIT 10) o, json_each(o.items) i
-    GROUP BY 1 ORDER BY COUNT(*) DESC, MAX(o.no) DESC LIMIT 12`).bind(u.id).all();
-  return { ...userOut(u), again: r.results.map((x) => x.id) };
+  // What this customer buys, for their own suggestions only: on how many days, the first and the last of those days, and how many each time.
+  const r = await env.DB.prepare(`SELECT json_extract(i.value,'$.id') AS id, COUNT(DISTINCT day) AS times, MIN(day) AS first, MAX(day) AS last, CAST(ROUND(AVG(json_extract(i.value,'$.qty'))) AS INTEGER) AS qty
+    FROM (SELECT no, (created + ${IST}) / ${DAY} AS day, items FROM orders WHERE user_id = ? AND status <> 'cancelled' ORDER BY no DESC LIMIT 60) o, json_each(o.items) i
+    GROUP BY 1 ORDER BY COUNT(*) DESC, MAX(o.no) DESC LIMIT 40`).bind(u.id).all();
+  return { ...userOut(u), again: r.results.slice(0, 12).map((x) => x.id), habits: r.results.map((x) => [x.id, x.times, x.first, x.last, x.qty]) };
 }
 const userOut = (u) => ({ name: u.name, phone: u.phone, address: u.address || "", verified: !!u.verified, khataLink: u.khata_link, app: !!u.app });
 async function needUser(req, env) {
