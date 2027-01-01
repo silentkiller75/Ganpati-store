@@ -164,7 +164,7 @@ const usualBox = () => {
   const list = usualNow();
   return list.length < 2 ? "" : `<section class="usual"><div><h2>Time for your usual?</h2><p>${list.map(([p, q]) => `${q}\u00a0x\u00a0${esc(p.name)}${p.size ? ` ${esc(p.size)}` : ""}`).join(", ")}</p></div><button type="button" class="go" data-act="usual">Add all, ${rupees(list.reduce((n, [p, q]) => n + p.price * q, 0))}</button></section>`;
 };
-const goesWith = (from, count) => guide.goesWith(from, { together: DB.shop.together, usual: usual().map((p) => p.id), best: DB.shop.best, tired, count });
+const goesWith = (from, count) => guide.goesWith(from, { together: DB.shop.together, usual: usual().map((p) => p.id), best: DB.shop.best, tired, count }).map((p) => byId.get(picks.get(p.fam)) || p); // in the size they chose
 // What this customer seems to like, from what they buy, what is in the cart and what they opened. Nothing known: undefined.
 const taste = () => {
   const mine = habits(), most = mine[0]?.score || 1, from = [...mine.map((h) => [byId.get(h.id), h.score / most]), ...inCart().map(([p]) => [p, 0.7]), ...known(seen()).map((p, i) => [p, 0.5 * 0.85 ** i])];
@@ -330,11 +330,11 @@ function drawSheet() {
   if (showing.cart) sheet.querySelector(".s-main").scrollTop = at;
   badge();
 }
-// Another size of the same product was chosen: every card of it changes, and so does the open sheet. The picture is the same, so it stays.
+// Another size of the same product was chosen: every card of it changes, on the page and in the open sheet, and so does the open sheet. The picture is the same, so it stays.
 function pickSize(p) {
   picks.set(p.fam, p.id);
   const keep = (was, el) => { const pic = was.querySelector(".pic"); if (pic) el.querySelector(".pic").replaceWith(pic); };
-  for (const c of $("view").querySelectorAll(".card")) if (c.dataset.fam === p.fam) { const t = document.createElement("template"); t.innerHTML = card(p); keep(c, t.content); c.replaceWith(t.content); }
+  for (const c of document.querySelectorAll(".card")) if (c.dataset.fam === p.fam) { const t = document.createElement("template"); t.innerHTML = card(p); keep(c, t.content); c.replaceWith(t.content); }
   if (showing && !showing.cart && byId.get(showing.id)?.fam === p.fam) { const was = sheet.querySelector(".s-main"); showing.id = p.id; drawSheet(); keep(was, sheet); }
   (sheet.open ? sheet.querySelector("[role=status]") : $("live")).textContent = `${p.size}, ${rupees(p.price)}`;
 }
