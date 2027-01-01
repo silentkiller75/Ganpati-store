@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "test": "node build.mjs --check && node test/alerts.test.mjs && node test/upgrade.test.mjs && node test/api.test.mjs",
+    "test": "node build.mjs --check && node test/suggest.test.mjs && node test/alerts.test.mjs && node test/upgrade.test.mjs && node test/api.test.mjs",
     "build": "node build.mjs",
     "demo": "node demo/build.mjs"
   },

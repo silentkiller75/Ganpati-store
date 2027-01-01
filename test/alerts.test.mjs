@@ -156,6 +156,13 @@ await test("best sellers come from real orders, without cancelled ones or anyone
   assert.deepEqual(JSON.parse(db.exec("SELECT value FROM shop WHERE key = 'best'")[0].values[0][0]), ["eggs", "amul-butter", "amul-masti-dahi"]);
   const { shop } = await go("guest", "GET", "/api/shop");
   assert.ok(Array.isArray(shop.best) && !("best_day" in shop));
+  // Bought together: only what two different customers put in one order, and nobody's details.
+  assert.deepEqual(shop.together, {});
+  const buy = (who, ids, status = "new") => db.run("INSERT INTO orders (user_id, name, phone, items, total, status, created) VALUES (?, 'Secret', '9', ?, 1, ?, ?)", [who, JSON.stringify(ids.map((id) => ({ id, name: id, size: "", price: 1, qty: 1 }))), status, t]);
+  buy("a", ["sugar", "tata-tea-gold"]); buy("a", ["sugar", "tata-tea-gold"]); buy("b", ["sugar", "tata-tea-gold", "poha"]); buy("b", ["sugar", "poha"]); buy("c", ["eggs", "poha"]); buy("d", ["eggs", "poha"], "cancelled"); buy("", ["eggs", "poha"]);
+  assert.equal((await order()).status, 200);
+  const made = JSON.parse(db.exec("SELECT value FROM shop WHERE key = 'together'")[0].values[0][0]);
+  assert.deepEqual(made, { sugar: ["tata-tea-gold"], "tata-tea-gold": ["sugar"] });
 });
 await test("home page banner: saved, checked, and kept when an older admin page saves", async () => {
   const { shop } = await go("owner", "GET", "/api/admin/all"), save = (x) => go("owner", "PUT", "/api/admin/shop", { ...shop, ...x });

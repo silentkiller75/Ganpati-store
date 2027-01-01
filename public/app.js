@@ -18,7 +18,7 @@ const rupees = (n) => "₹" + n.toLocaleString("en-IN", { maximumFractionDigits:
 const things = (n) => `${n} ${n === 1 ? "item" : "items"}`;
 const when = (t) => new Date(t * 1000).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", timeZone: "Asia/Kolkata" });
 // The sizes of one product are products of their own, tied by fam. Lists show one card for all of them, with a button for each size.
-let families = new Map();
+let families = new Map(), guide = null;
 const picks = new Map(); // the size this customer chose
 const kin = (p) => families.get(p.fam) || [p];
 const oneEach = (list) => {
@@ -59,6 +59,7 @@ function tidyCart() {
 async function loadShop() {
   DB = await api("GET", "/shop");
   byId = new Map(DB.products.map((p) => [p.id, p]));
+  guide = suggester(DB.products);
   families = new Map();
   for (const p of DB.products) if (p.fam) families.set(p.fam, [...(families.get(p.fam) || []), p]);
   // What this order already holds is still theirs to keep.
@@ -99,14 +100,18 @@ const price = (p) => `${rupees(p.price)}${p.mrp > p.price ? ` <s><span class="sr
 const tint = (p) => esc(DB.categories.find((c) => c.id === p.cat)?.tint || "#eef1f4");
 // The name is the button, and it covers the whole card, so a tap anywhere but on Add opens the product.
 const sizes = (p) => (kin(p).length < 2 ? `<p class="size">${esc(p.size)}</p>` : `<div class="sizes" role="group" aria-label="Size of ${esc(p.name)}">${kin(p).map((x) => `<button type="button" class="chip${x.stock === "out" ? " none" : ""}" data-act="size" data-p="${x.id}" aria-pressed="${x === p}">${esc(x.size)}</button>`).join("")}</div>`);
-const card = (p) => `<li class="card${p.stock === "out" ? " out" : ""}" data-fam="${p.fam}" data-card="p-${p.id}" style="--tint:${tint(p)}"><div class="shelf"><div class="pic">${productArt(p)}</div>${p.mrp > p.price ? `<span class="off">${rupees(p.mrp - p.price)} off</span>` : ""}<div class="ctl" data-ctl="${p.id}">${control(p)}</div></div>
-    <p class="price">${price(p)}</p><h3><button type="button" data-act="open" data-p="${p.id}">${esc(p.name)}</button></h3><p class="hi" lang="hi">${esc(p.hi)}</p>${sizes(p)}${p.stock === "in" ? "" : `<p class="low">${STOCK[p.stock][1]}</p>`}</li>`;
+// A discount in the way that says most, and always true: "30% off" from 15% up, or when the rupees sound smaller. Never rounded up.
+const percent = (p) => Math.floor(((p.mrp - p.price) * 100) / p.mrp + 1e-6);
+const offer = (p) => (percent(p) >= 15 || (percent(p) >= 5 && percent(p) >= p.mrp - p.price) ? `${percent(p)}% off` : `${rupees(p.mrp - p.price)} off`);
+const byOffer = (a, b) => percent(b) - percent(a) || b.mrp - b.price - (a.mrp - a.price);
+const card = (p) => `<li class="card${p.stock === "out" ? " out" : ""}" data-fam="${p.fam}" data-card="p-${p.id}" style="--tint:${tint(p)}"><div class="shelf"><div class="pic">${productArt(p)}</div>${p.mrp > p.price ? `<span class="off${percent(p) >= 15 ? " big" : ""}">${offer(p)}</span>` : ""}<div class="ctl" data-ctl="${p.id}">${control(p)}</div></div>
+    <p class="price">${price(p)}</p>${offer(p).endsWith("% off") ? `<p class="save">Save ${rupees(p.mrp - p.price)}</p>` : ""}<h3><button type="button" data-act="open" data-p="${p.id}">${esc(p.name)}</button></h3><p class="hi" lang="hi">${esc(p.hi)}</p>${sizes(p)}${p.stock === "in" ? "" : `<p class="low">${STOCK[p.stock][1]}</p>`}</li>`;
 const grid = (list) => `<ul class="cards">${list.map(card).join("")}</ul>`;
 // Sorting and filters above a list of products. They start fresh on every page.
 let sift = { sort: "", offer: false, stock: false }, listed = [];
-const SORTS = { "": "Usual order", low: "Price: low to high", high: "Price: high to low", off: "Biggest saving" };
+const SORTS = { "": "Usual order", low: "Price: low to high", high: "Price: high to low", off: "Biggest discount" };
 const sifted = () => {
-  const by = { low: (a, b) => a.price - b.price, high: (a, b) => b.price - a.price, off: (a, b) => b.mrp - b.price - (a.mrp - a.price) }[sift.sort];
+  const by = { low: (a, b) => a.price - b.price, high: (a, b) => b.price - a.price, off: byOffer }[sift.sort];
   const list = oneEach(listed.filter((p) => (!sift.offer || p.mrp > p.price) && (!sift.stock || p.stock !== "out")));
   return by ? list.sort(by) : list;
 };
@@ -127,8 +132,39 @@ function resift() {
   document.startViewTransition(() => { draw(); name(); }).finished.finally(() => { for (const c of document.querySelectorAll("[data-card]")) c.style.viewTransitionName = ""; });
 }
 const known = (ids) => (ids || []).map((id) => byId.get(id)).filter((p) => p && p.stock !== "out");
-const onOffer = () => DB.products.filter((p) => p.mrp > p.price && p.stock !== "out").sort((a, b) => b.mrp - b.price - (a.mrp - a.price));
+const onOffer = () => DB.products.filter((p) => p.mrp > p.price && p.stock !== "out").sort(byOffer);
 const shelf = (title, all, link = "", list = oneEach(all)) => (list.length ? `<section class="row-of"><div class="head"><h2>${title}</h2>${link}</div><ul class="cards row" tabindex="0" aria-label="${title}">${list.slice(0, 12).map(card).join("")}</ul></section>` : "");
+
+// ---- you may also like: see suggest.js ----
+// The products this customer opened last, kept on this phone only.
+const SEEN = "ganpati-seen";
+const seen = () => { try { return JSON.parse(localStorage.getItem(SEEN)) || []; } catch { return []; } };
+const keepSeen = (list) => { try { localStorage.setItem(SEEN, JSON.stringify(list.slice(0, 20))); } catch {} };
+const goesWith = (from, count) => guide.goesWith(from, { together: DB.shop.together, usual: user?.again, best: DB.shop.best, count });
+// The last thing put in the cart counts most.
+const inCart = () => [...cart.keys()].map((id, i) => [byId.get(id), 1 + i / cart.size]);
+const few = (title, list) => (list.length > 2 ? shelf(title, list) : "");
+// For a list of products, such as a category or what a search found: what goes with the main kinds in it.
+const pairsWell = (list) => {
+  const kinds = new Map();
+  for (const p of list) { const k = guide.kindOf(p); if (!kinds.has(k) && kinds.size < 5) kinds.set(k, p); }
+  const here = new Set(list.map((p) => p.fam || p.id));
+  return few("Goes well with these", goesWith([...kinds.values()].map((p, i) => [p, 1 / (i + 1)]), 24).filter((p) => !here.has(p.fam || p.id)).slice(0, 12));
+};
+// A long mixed shelf to browse at the end of a page: what goes with the cart, what was looked at and what is usually
+// bought, then best sellers, then something from every category, which starts elsewhere each day.
+let feeding = [];
+const feed = (shown = []) => { // shown: what the page has already
+  const looked = known(seen()), usual = known(user?.again), from = [...inCart(), ...looked.slice(0, 8).map((p, i) => [p, 0.9 * 0.85 ** i]), ...usual.slice(0, 6).map((p, i) => [p, 0.5 * 0.9 ** i])];
+  const likely = goesWith(from, 24), again = looked.filter((p) => !cart.has(p.id)), good = known(DB.shop.best);
+  const shelves = DB.categories.map((c) => inCat(c.id).filter((p) => p.stock !== "out")).filter((l) => l.length), day = Math.floor(Date.now() / DAY), mixed = [];
+  for (let i = 0; shelves.some((l) => i < l.length); i++) shelves.forEach((_, j) => { const l = shelves[(j + day) % shelves.length]; if (i < l.length) mixed.push(l[(i + day) % l.length]); });
+  const lists = [likely, again, likely, good, mixed], at = new Map(), all = [];
+  for (let round = 0; round < DB.products.length; round++) for (const l of lists) { const i = at.get(l) || 0; if (l[i]) { all.push(l[i]); at.set(l, i + 1); } }
+  const taken = new Set([...shown, ...[...cart.keys()].map((id) => byId.get(id))].map((p) => p.fam || p.id));
+  feeding = oneEach(all).filter((p) => !taken.has(p.fam || p.id));
+  return feeding.length < 4 ? "" : `<section class="feed"><h2>${from.length ? "You may also like" : "More from the shop"}</h2><ul class="cards">${feeding.splice(0, 12).map(card).join("")}</ul>${feeding.length ? `<button type="button" class="go plain" data-act="more">Show more</button>` : ""}</section>`;
+};
 // The products that the owner put at the top of the home page, in the order they were chosen.
 const atTop = () => DB.products.filter((p) => p.front && p.stock !== "out").sort((a, b) => a.front - b.front);
 // The offer area on the home page: the owner's own words, or else a line that is true for any discount, large or small.
@@ -144,11 +180,20 @@ const hero = () => {
 const home = () => `${hero()}${notices("store")}${shelf("Buy again", known(user?.again))}${shelf("Best sellers", known(DB.shop.best).length > 3 ? known(DB.shop.best) : [])}
   <h2>Shop by category</h2><ul class="cats">${DB.categories.filter((c) => inCat(c.id).length).map((c) =>
   `<li><a href="#${c.id}"><span class="tile" style="--tint:${esc(c.tint)}">${categoryArt(c, oneEach(inCat(c.id)))}</span>${esc(c.name)}</a></li>`).join("")}</ul>
-  ${shelf("On offer", onOffer(), `<a href="#offers">See all</a>`)}${installPanel()}`;
+  ${onOffer().length ? `<div class="deals row">${shelf("Offers", onOffer(), `<a href="#offers">See all</a>`)}</div>` : ""}${feed()}${installPanel()}`;
 // Every category page has the others one tap away.
 const rail = (id) => `<nav class="rail" aria-label="Categories"><a href="#store">All</a>${onOffer().length ? `<a href="#offers" ${id === "offers" ? `aria-current="page"` : ""}>Offers</a>` : ""}${DB.categories.filter((c) => inCat(c.id).length).map((c) => `<a href="#${c.id}" ${c.id === id ? `aria-current="page"` : ""}>${esc(c.name)}</a>`).join("")}</nav>`;
-const category = (c) => `${rail(c.id)}<h1>${esc(c.name)}</h1>${products(inCat(c.id))}`;
-const offersPage = () => `${rail("offers")}<h1>On offer</h1>${products(onOffer())}`;
+const category = (c) => `${rail(c.id)}<h1>${esc(c.name)}</h1>${products(inCat(c.id))}${pairsWell(inCat(c.id))}`;
+// Offers stand in groups, the strongest first, so every heading is true for all that is under it.
+const offersPage = () => {
+  const all = oneEach(onOffer()), groups = [];
+  let list = [];
+  for (const from of all.length < 12 ? [0] : [50, 30, 15, 0]) { // a few offers stay together, and a group of one or two joins the next
+    list.push(...all.filter((p) => percent(p) >= from && !list.includes(p) && !groups.some((g) => g[1].includes(p))));
+    if (list.length > 3 || (!from && list.length)) { groups.push([from ? `${from}% off or more` : groups.length ? "More savings" : "", list]); list = []; }
+  }
+  return `${rail("offers")}<section class="deals"><h1>Offers</h1><p>${things(all.length)} below MRP. The biggest discounts come first.</p></section>${groups.map(([title, list]) => `<section class="deal">${title && `<h2>${title}</h2>`}${grid(list)}</section>`).join("")}${feed(all)}`;
+};
 
 // ---- search ----
 // How many letters differ between two words, so that "biscut" still finds biscuits.
@@ -170,7 +215,7 @@ const match = (q) => {
 };
 const results = (q) => {
   const { close, list } = match(q);
-  return `<h1>${list.length ? "Results for" : "Nothing for"} “${esc(q)}”</h1>${!list.length ? `<p class="sub">Try another word, or write what you need in the cart note.</p>` : `${close ? `<p class="sub">No exact match. These are close.</p>` : ""}${products(list)}`}`;
+  return `<h1>${list.length ? "Results for" : "Nothing for"} “${esc(q)}”</h1>${!list.length ? `<p class="sub">Try another word, or write what you need in the cart note.</p>` : `${close ? `<p class="sub">No exact match. These are close.</p>` : ""}${products(list)}${pairsWell(list.slice(0, close ? 1 : 6))}`}`;
 };
 // Suggestions under the search box while typing, and the last few searches before that.
 const FINDS = "ganpati-finds", tips = $("suggest");
@@ -224,12 +269,12 @@ const alike = (p) => {
 const productSheet = (p) => {
   const c = DB.categories.find((x) => x.id === p.cat), facts = [["Pack", kin(p).length < 2 && esc(p.size)], ["Works out to", rate(p)], ["In the shop", `<span class="${STOCK[p.stock][0]}">${STOCK[p.stock][1]}</span>`]];
   return `<div class="s-main two" data-card="b-${p.id}" style="--tint:${tint(p)}"><div class="shelf"><div class="pic">${productArt(p, true)}</div></div><div><h2>${esc(p.name)}</h2><p class="hi" lang="hi">${esc(p.hi)}</p>
-    <p class="price">${price(p)}${p.mrp > p.price ? ` <span class="off">${rupees(p.mrp - p.price)} off</span>` : ""}</p>${kin(p).length > 1 ? sizes(p) : ""}
+    <p class="price">${price(p)}${p.mrp > p.price ? ` <span class="off">${offer(p)}</span>` : ""}</p>${p.mrp > p.price ? `<p class="ok">You save ${rupees(p.mrp - p.price)}</p>` : ""}${kin(p).length > 1 ? sizes(p) : ""}
     <dl class="how">${facts.filter((f) => f[1]).map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl></div>
-    ${shelf("More like this", alike(p), c ? `<a href="#${c.id}">All ${esc(c.name)}</a>` : "")}</div>
+    ${few("Goes well with this", goesWith([[p, 1]], 10))}${shelf("More like this", alike(p), c ? `<a href="#${c.id}">All ${esc(c.name)}</a>` : "")}</div>
     <div class="s-foot"><div class="ctl" data-ctl="${p.id}">${control(p)}</div><a class="go plain" href="#cart" id="s-cart"></a></div>`;
 };
-const cartSheet = () => `<div class="s-main"><h2>Your cart</h2><ul class="lines">${lines()}</ul></div>
+const cartSheet = () => `<div class="s-main"><h2>Your cart</h2><ul class="lines">${lines()}</ul>${few("You may also like", goesWith(inCart(), 10))}</div>
   <div class="s-foot stack"><p class="total"><span>Items</span><b>${rupees(total())}</b></p>${saved() > 0 ? `<p class="ok">You save ${rupees(saved())}</p>` : ""}<a class="go" href="#cart">Go to checkout</a></div>`;
 function drawSheet() {
   const p = byId.get(showing.id), at = sheet.querySelector(".s-main")?.scrollTop || 0;
@@ -248,6 +293,7 @@ function pickSize(p) {
   (sheet.open ? sheet.querySelector("[role=status]") : $("live")).textContent = `${p.size}, ${rupees(p.price)}`;
 }
 function openSheet(next) {
+  if (next.id) keepSeen([next.id, ...seen().filter((id) => id !== next.id)]);
   if (!showing) try { history.pushState({ sheet: 1 }, ""); } catch {}
   showing = next;
   drawSheet();
@@ -332,7 +378,7 @@ const cartPage = () => {
   const title = editing ? `Change order ${editing.no}` : "Your cart", keep = `<p class="links"><button type="button" data-act="keep">Keep the order as it was</button></p>`;
   if (editing && !cart.size) return `<h1>${title}</h1>${news}<div class="empty"><p>An order needs at least one item. To cancel it, message the shop.</p><a class="go" href="#store">Browse the store</a>${keep}</div>`;
   if (!cart.size && !wanted.size) return `<h1>Your cart</h1>${news}<div class="empty"><p>Your cart is empty.</p><a class="go" href="#store">Browse the store</a></div>`;
-  return `<h1>${title}</h1>${news}<div class="cart"><ul class="lines">${lines()}</ul>
+  return `<h1>${title}</h1>${news}<div class="cart"><div><ul class="lines">${lines()}</ul>${few("You may also like", goesWith(inCart(), 12))}</div>
   <aside class="bill">${fee() ? `<p class="fee"><span>Items</span><span>${rupees(total())}</span></p>` : ""}${feeLine(fee())}<p class="total"><span>Total</span><b>${rupees(total() + fee())}</b></p>${DB.pricesChecked ? "" : `<p class="hint" id="sample">Prices are being updated. The shop will confirm your total.</p>`}${saved() > 0 ? `<p class="ok">You save ${rupees(saved())}</p>` : ""}
     ${checkout()}
     <label for="note">Anything else?</label><textarea id="note" rows="3" maxlength="300" placeholder="A brand, a size, something not listed">${esc(note)}</textarea>
@@ -376,7 +422,7 @@ async function ordersPage() {
 // ---- account ----
 let mode = "signup";
 const needLogin = (next) => { afterLogin = next; return loginPage(); };
-const privacy = `<details class="privacy"><summary>What the shop keeps about you</summary><p>Your name, mobile number, delivery address and orders. The shop uses them to deliver your orders and keep its accounts, and to show you what you buy often. It also sees whether you have the app. Other customers can't see them. Your PIN is stored scrambled, so the shop can't read it. To correct something, or to ask about your details, message the shop.</p></details>`;
+const privacy = `<details class="privacy"><summary>What the shop keeps about you</summary><p>Your name, mobile number, delivery address and orders. The shop uses them to deliver your orders and keep its accounts, and to suggest things you may like. What is often bought together is shown to everyone, without names. The products you open are remembered on this phone only. The shop also sees whether you have the app. Other customers can't see them. Your PIN is stored scrambled, so the shop can't read it. To correct something, or to ask about your details, message the shop.</p></details>`;
 const loginPage = () => `<form class="panel" id="login"><h1>${mode === "signup" ? "Create your account" : "Log in"}</h1>
   <div class="tabs"><button type="button" data-act="mode" data-mode="signup" aria-pressed="${mode === "signup"}">I'm new</button><button type="button" data-act="mode" data-mode="login" aria-pressed="${mode === "login"}">I have an account</button></div>
   ${mode === "signup" ? `<label for="f-name">Name</label><input id="f-name" name="name" autocomplete="name" maxlength="60" required>` : ""}
@@ -558,6 +604,12 @@ const actions = {
     cartNews = `Order ${o.no} is in your cart, at today's prices.` + (missed.length ? ` Not available now: ${missed.join(", ")}.` : "");
     save(); goTo("cart");
   },
+  more(b) {
+    const list = b.previousElementSibling, first = list.children.length;
+    list.insertAdjacentHTML("beforeend", feeding.splice(0, 12).map(card).join(""));
+    if (!feeding.length) b.remove();
+    list.children[first]?.querySelector("h3 button").focus({ preventScroll: true });
+  },
   async older(b) {
     b.disabled = true;
     const r = await api("GET", "/orders?before=" + orders.at(-1).no);
@@ -570,12 +622,12 @@ const actions = {
   async install() { const p = installer; installer = null; await p.prompt(); render(); },
   async logout() { await api("POST", "/logout", {}); signedOut(); },
 };
-function signedOut() { user = null; elsewhere = false; editing = null; justPlaced = null; sent = null; who = ""; mode = "login"; deliver = true; address = ""; upi = ""; orders = []; emptyCart(); keepFinds([]); showUser(); goTo("store"); }
+function signedOut() { user = null; elsewhere = false; editing = null; justPlaced = null; sent = null; who = ""; mode = "login"; deliver = true; address = ""; upi = ""; orders = []; emptyCart(); keepFinds([]); keepSeen([]); showUser(); goTo("store"); }
 const markApp = () => { if (installed() && user && !user.app) api("POST", "/app", {}).then(() => { if (user) user.app = true; }).catch(() => {}); };
 // On a shared phone, the next person must not get the last person's address, note or half-changed order.
 const useAddress = () => {
   if (!user) return;
-  if (who && who !== user.phone) { if (editing) stopEdit(); address = note = ""; sent = null; }
+  if (who && who !== user.phone) { if (editing) stopEdit(); address = note = ""; sent = null; keepFinds([]); keepSeen([]); }
   who = user.phone; address ||= user.address;
   save();
 };

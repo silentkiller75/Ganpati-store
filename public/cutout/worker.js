@@ -312,16 +312,21 @@ const mirrored = (img, m, w, h) => {
   return full;
 };
 // A sheet of paper on a dark floor stands out more than the product on it, so the first model may take the whole sheet.
-// The sign of that: the shape is large, and all along its rim it is one plain pale colour. Gives only the sheet then,
-// with the floor painted over, so that the product is the one thing left to find.
+// The sign of that: the shape is large, runs out of the photo, is one plain pale colour all along its rim, and lies on
+// something darker. A white pack is pale too, but it lies whole in the photo, mostly on paper as pale as itself.
+// Gives only the sheet then, with the floor painted over, so that the product is the one thing left to find.
 const sheet = ({ data, width: w, height: h }, sure, mw, mh) => {
   const m = sure.map((v) => (v > EDGE ? 1 : 0)), size = Math.max(mw, mh), at = (i) => (Math.floor((Math.floor(i / mw) + 0.5) * h / mh) * w + Math.floor((i % mw + 0.5) * w / mw)) * 4;
   groups(mw, mh, (i) => !m[i], (list, edge) => { if (!edge) for (const i of list) m[i] = 1; });
   if (amount(m, 0.5) < 0.35) return null;
-  const deep = far(m, mw, mh, 0), rim = [];
+  const border = (i) => { const x = i % mw; return !x || x === mw - 1 || i < mw || i >= m.length - mw; };
+  if (m.filter((v, i) => v && border(i)).length < size * 0.04) return null;
+  const deep = far(m, mw, mh, 0), rim = [], floor = [];
+  sure.forEach((v, i) => { if (v < 0.1) floor.push(Math.max(...data.subarray(at(i), at(i) + 3))); });
   for (let i = 0; i < m.length; i++) if (deep[i] > size * 0.012 && deep[i] < size * 0.05) rim.push(at(i));
   const [r, g, b] = [0, 1, 2].map((c) => rim.map((q) => data[q + c]).sort((x, y) => x - y)[rim.length >> 1]);
   if (!rim.length || Math.min(r, g, b) < 100 || Math.max(r, g, b) - Math.min(r, g, b) > 45) return null;
+  if (floor.sort((x, y) => x - y)[floor.length >> 1] > Math.max(r, g, b) - 50) return null;
   const pale = rim.filter((q) => { const lo = Math.min(data[q], data[q + 1], data[q + 2]), hi = Math.max(data[q], data[q + 1], data[q + 2]); return lo > 60 && hi - lo < 50; }).length;
   if (pale < rim.length * 0.85) return null;
   // The sheet from its first to its last spot in each row, a little in from its border.
@@ -498,7 +503,8 @@ const filled = (lines, w, h) => {
 
 const EDGE = 0.45, PART = 0.6;
 const amount = (m, edge) => m.reduce((n, v) => n + (v > edge), 0) / m.length;
-const cut = async (img, onSheet) => {
+// more: the owner saw that a part is missing. Then everything that either model found is kept, and no step takes any away.
+const cut = async (img, more, onSheet) => {
   const { data, width: w, height: h } = img, { finder, toucher } = await (ready ??= start().catch((x) => { ready = null; throw x; }));
   const size = (side) => { const k = side / Math.max(w, h); return [Math.max(2, Math.round(w * k)), Math.max(2, Math.round(h * k))]; }, [mw, mh] = size(400);
   // Two looks with different margins: a part one of them misses, the other mostly finds.
@@ -507,26 +513,28 @@ const cut = async (img, onSheet) => {
   groups(mw, mh, (i) => all[i] > EDGE, (list) => found.push(list));
   const biggest = Math.max(0, ...found.map((l) => l.length));
   for (const l of found) if (l.length < biggest * 0.1) for (const i of l) all[i] = 0;
-  const paperOnly = !onSheet && sheet(img, all, mw, mh), done = paperOnly && await cut(paperOnly, true);
+  const paperOnly = !onSheet && !more && sheet(img, all, mw, mh), done = paperOnly && await cut(paperOnly, false, true);
   if (done) return done;
   let m = all, near = false;
   for (const part of [PART, 0.3]) { // when only a picture printed on the pack was found, once more with points further apart
     const points = middle(all, mw, mh, part), next = points.length ? await thing(toucher, img, points, mw, mh, PART) : null;
     if (next && amount(next, 0.5) > amount(all, EDGE) * 0.45 && amount(next, 0.5) < 0.97) { m = next; near = true; break; }
   }
-  if (near) m = alone(img, m, mw, mh);
+  if (more) { m = all.map((v, i) => Math.max(v, near ? m[i] : 0)); near = true; }
+  else if (near) m = alone(img, m, mw, mh);
   const paper = around(img, m, mw, mh);
   // The second model at times leaves out a small part that the first one is sure of, such as a dark seal. A hand is not small.
-  if (near) {
-    let more = all.map((v, i) => (v > 0.8 && m[i] <= EDGE ? 1 : 0));
-    for (const [size, value] of [[1, 0], [2, 1]]) more = spread(more, mw, mh, size, value);
-    const most = amount(m, EDGE) * m.length * 0.05, parts = [];
-    groups(mw, mh, (i) => more[i] && all[i] > 0.6, (list) => { if (list.length < most && list.some((i) => m[i] > EDGE)) parts.push(list.filter((i) => m[i] <= EDGE)); });
-    for (const list of parts.filter((l) => l.length && belongs(img, l, m, mw, mh))) for (const i of list) m[i] = 1;
+  // On white paper it may also leave out a large part of a white pack, such as a bottle's neck. A hand is not that pale.
+  if (near && !more) {
+    let extra = all.map((v, i) => (v > 0.8 && m[i] <= EDGE ? 1 : 0));
+    for (const [size, value] of [[1, 0], [2, 1]]) extra = spread(extra, mw, mh, size, value);
+    const own = amount(m, EDGE) * m.length, parts = [], white = (list) => paper.plain && list.filter((i) => { const q = (Math.floor((Math.floor(i / mw) + 0.5) * h / mh) * w + Math.floor((i % mw + 0.5) * w / mw)) * 4, hi = Math.max(data[q], data[q + 1], data[q + 2]), lo = Math.min(data[q], data[q + 1], data[q + 2]); return hi > 140 && hi - lo < hi * 0.2; }).length > list.length * 0.8;
+    groups(mw, mh, (i) => extra[i] && all[i] > 0.6, (list) => { const part = list.filter((i) => m[i] <= EDGE); if (part.length && part.length < list.length) parts.push(part); });
+    for (const list of parts.filter((l) => (l.length < own * 0.05 && belongs(img, l, m, mw, mh)) || (l.length < own * 0.5 && white(l)))) for (const i of list) m[i] = 1;
   }
   groups(mw, mh, (i) => m[i] <= EDGE, (list, edge) => { // a hole in the product is filled, unless it is surely open, such as the handle of a cup
     if (edge) return;
-    const sum = list.reduce((t, i) => t + m[i], 0) / list.length, real = list.length > 80 && (sum < 0.08 || (paper.plain && sum < 0.25 && list.filter((i) => {
+    const sum = list.reduce((t, i) => t + m[i], 0) / list.length, real = !more && list.length > 80 && (sum < 0.08 || (paper.plain && sum < 0.25 && list.filter((i) => {
       const p = Math.floor((Math.floor(i / mw) + 0.5) * h / mh) * w + Math.floor((i % mw + 0.5) * w / mw);
       return shade(data, p * 4, paper) < 300;
     }).length > list.length * 0.7));
@@ -557,5 +565,5 @@ const cut = async (img, onSheet) => {
   return { photo: img, tilt, box, paper: paper.plain ? paper.colour : null };
 };
 onmessage = async (e) => {
-  try { const done = await cut(e.data); postMessage({ done }, done ? [done.photo.data.buffer] : []); } catch (x) { postMessage({ failed: String(x?.message || x) }); }
+  try { const done = await cut(e.data.photo, e.data.more); postMessage({ done }, done ? [done.photo.data.buffer] : []); } catch (x) { postMessage({ failed: String(x?.message || x) }); }
 };

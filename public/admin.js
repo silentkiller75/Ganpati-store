@@ -515,7 +515,7 @@
   let cutter = null, resting = 0, onLoad = null, line = Promise.resolve();
   const stopCutter = () => { cutter?.terminate(); cutter = null; };
   // Gives the product cut out, or null if that didn't work. One photo at a time; one that is no longer wanted is skipped.
-  const cutOut = (big, wanted) => (line = line.then(() => wanted() && new Promise((ok) => {
+  const cutOut = (big, wanted, more) => (line = line.then(() => wanted() && new Promise((ok) => {
     clearTimeout(resting);
     let timer = 0;
     const end = (done, stop) => { clearTimeout(timer); if (stop) stopCutter(); else resting = setTimeout(stopCutter, 120000); ok(done); }; // it holds much memory, so not for long
@@ -525,7 +525,7 @@
       cutter.onerror = () => end(null, true);
       cutter.onmessage = ({ data: d }) => { if ("loaded" in d) { patience(); onLoad?.(d.loaded); } else end(d.done, "failed" in d); };
       patience();
-      cutter.postMessage(big.getContext("2d").getImageData(0, 0, big.width, big.height));
+      cutter.postMessage({ photo: big.getContext("2d").getImageData(0, 0, big.width, big.height), more });
     } catch { end(null, true); }
   })));
   // The brightness around each spot, counting only the product itself.
@@ -601,27 +601,34 @@
     g.translate(c.width, 0); g.rotate(Math.PI / 2); g.drawImage(from, 0, 0);
     return c;
   };
-  // editing.photo is a new photo that isn't uploaded yet: { original, cut, found, turns, use: "cut" or "original", failed, note }.
-  // found is what the cutter gave, kept so that the product can be turned with its light and shadow in the right place.
+  // editing.photo is a new photo that isn't uploaded yet: { big, original, cut, found, more, turns, use: "cut" or "original", failed, note }.
+  // found holds what the cutter gave: first the normal result, then the one that keeps more. They stay here so that the
+  // product can be turned with its light and shadow in the right place.
   const takePhoto = async (file) => {
     const mine = editing, here = () => mine === editing;
     $("e-error").textContent = ""; $("e-save").disabled = true;
     let big;
     try { big = await opened(file, 1600); } catch (x) { if (here()) { $("e-error").textContent = x.message; drawPhoto(); } return; }
     if (!here()) return;
-    const p = mine.photo = { original: scaled(big, SIZE), cut: null, found: null, turns: 0, use: "cut", failed: false, note: "Removing the background…" }, wanted = () => here() && mine.photo === p;
+    mine.photo = { big, original: scaled(big, SIZE), cut: null, found: [], more: false, turns: 0, use: "cut", failed: false, note: "" };
+    await removeBack();
+  };
+  const removeBack = async () => {
+    const mine = editing, p = mine.photo, k = +p.more, wanted = () => mine === editing && mine.photo === p && k === +p.more;
+    p.cut = null; p.note = "Removing the background…";
     drawPhoto();
-    const cut = await cutOut(big, () => {
+    const cut = await cutOut(p.big, () => {
       if (wanted()) onLoad = (part) => { p.note = part < 1 ? `Getting ready, only the first time: ${Math.floor(part * 10) * 10}%` : "Removing the background…"; if (wanted()) drawNote(); };
       return wanted();
-    });
-    if (cut) { p.found = cut; p.cut = onWhite(cut, p.turns); } else { p.use = "original"; p.failed = true; }
-    p.note = cut ? "" : "The background couldn't be removed, so the original photo is used.";
-    if (wanted()) drawPhoto();
+    }, p.more);
+    if (!wanted()) return;
+    if (cut) { p.found[k] = cut; p.cut = onWhite(cut, p.turns); } else if (k) { p.more = false; p.cut = onWhite(p.found[0], p.turns); } else { p.use = "original"; p.failed = true; }
+    p.note = cut ? "" : k ? "No more could be kept. Use Keep original, or take the photo on a darker cloth or table." : "The background couldn't be removed, so the original photo is used.";
+    drawPhoto();
   };
   // Two ways to a photo: the phone's camera, or a picture that is already there. Computers have no use for the first, so it hides there.
   const photoButtons = (c) => `<label class="btn file cam">Take photo<input type="file" accept="image/*" capture="environment" data-c="${c}"></label><label class="btn file">Choose photo<input type="file" accept="image/*" data-c="${c}"></label>`;
-  const photoBox = (more = "") => `<div class="e-photo"><div class="pic" id="e-pic"></div><div>${photoButtons("file")}<button type="button" class="btn" id="e-turn" data-a="turn" hidden>Turn photo</button>${more}</div></div>
+  const photoBox = (more = "") => `<div class="e-photo"><div class="pic" id="e-pic"></div><div>${photoButtons("file")}<button type="button" class="btn" id="e-turn" data-a="turn" hidden>Turn photo</button><button type="button" class="btn" id="e-more" data-a="more" hidden></button>${more}</div></div>
       <div class="a-tabs e-use" id="e-use" role="group" aria-label="Which photo to use" hidden><button type="button" data-a="use" data-v="cut">Background removed</button><button type="button" data-a="use" data-v="original">Keep original</button></div><p class="sub" id="e-note" role="status"></p>`;
   const drawNote = () => { if ($("e-note").textContent !== editing.photo.note) $("e-note").textContent = editing.photo.note; };
   const drawPhoto = () => {
@@ -631,6 +638,8 @@
     $("e-pic").classList.toggle("busy", waiting);
     $("e-use").hidden = !p || p.failed;
     $("e-turn").hidden = !p;
+    $("e-more").hidden = !p?.found[0] || p.use !== "cut" || waiting; // for a pack that lost a part, such as a white one on white paper
+    $("e-more").textContent = p?.more ? "Undo keep more" : "Part missing? Keep more";
     $("e-use").querySelectorAll("button").forEach((b) => { b.setAttribute("aria-pressed", p?.use === b.dataset.v); });
     $("edit").querySelectorAll("#e-save, #e-again, #e-flavour").forEach((b) => { b.disabled = waiting || !!editing.saving || (!!editing.of && !p); }); // no saving while the photo isn't ready
     const none = view.querySelector('[data-a="nophoto"]');
@@ -747,7 +756,8 @@
     again: () => { editing.again = true; $("edit-form").requestSubmit(); }, // saves this one, then asks for the next flavour
     close: () => $("edit").close(),
     nophoto: () => { editing.image = ""; editing.photo = null; drawPhoto(); },
-    turn: () => { const p = editing.photo; p.turns = (p.turns + 1) % 4; p.original = quarter(p.original); if (p.found) p.cut = onWhite(p.found, p.turns); drawPhoto(); },
+    turn: () => { const p = editing.photo; p.turns = (p.turns + 1) % 4; p.original = quarter(p.original); if (p.found[+p.more]) p.cut = onWhite(p.found[+p.more], p.turns); drawPhoto(); },
+    more: () => { const p = editing.photo, had = p.found[+!p.more]; p.more = !p.more; if (!had) return removeBack(); p.cut = onWhite(had, p.turns); p.note = ""; drawPhoto(); },
     use: (b) => { editing.photo.use = b.dataset.v; drawPhoto(); },
     delete: async (b) => {
       if (!sure(b, "Tap again to delete")) return;

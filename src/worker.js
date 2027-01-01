@@ -227,19 +227,19 @@ let cached = { at: 0 };
 async function catalogue(db, fresh) {
   if (!fresh && Date.now() - cached.at < 10000) return cached.data;
   const [shop, cats, prods] = await db.batch([
-    db.prepare(`SELECT key, value FROM shop WHERE key IN ('address','hours','phone','whatsapp','fee','upi','closed','closed_note','edit_on','edit_minutes','open_from','open_to','banner','banner_note','banner_to','points','best','best_day')`),
+    db.prepare(`SELECT key, value FROM shop WHERE key IN ('address','hours','phone','whatsapp','fee','upi','closed','closed_note','edit_on','edit_minutes','open_from','open_to','banner','banner_note','banner_to','points','best','best_day','together')`),
     db.prepare(`SELECT id, name, tint, image FROM categories ORDER BY pos`),
     db.prepare(`SELECT id, cat, name, hi, size, mrp, price, stock, image, art, checked, fam, front FROM products ORDER BY pos, rowid`),
   ]);
   const data = {
-    shop: { address: "", hours: "", phone: "", whatsapp: "", fee: "4", upi: "", closed: "", closed_note: "", edit_on: "1", edit_minutes: "10", open_from: "", open_to: "", banner: "", banner_note: "", banner_to: "", points: "", best: "[]", best_day: "", ...Object.fromEntries(shop.results.map((r) => [r.key, r.value])) },
+    shop: { address: "", hours: "", phone: "", whatsapp: "", fee: "4", upi: "", closed: "", closed_note: "", edit_on: "1", edit_minutes: "10", open_from: "", open_to: "", banner: "", banner_note: "", banner_to: "", points: "", best: "[]", best_day: "", together: "{}", ...Object.fromEntries(shop.results.map((r) => [r.key, r.value])) },
     categories: cats.results,
     products: together(prods.results).map((p) => ({ ...p, art: p.art ? JSON.parse(p.art) : null })),
   };
   cached = { at: Date.now(), data };
   return data;
 }
-// Best sellers: the products in the most orders, from the newest 1,000 orders of the last 30 days. Worked out once
+// Best sellers, and what goes together. Best sellers are the products in the most orders, from the newest 1,000 orders of the last 30 days. Worked out once
 // a day and kept with the shop's details, so that opening the store never reads the orders. (json_each has a column
 // called id too, so the grouping spells out the product's.)
 const findBest = (db) => db.batch([
@@ -247,6 +247,12 @@ const findBest = (db) => db.batch([
     SELECT json_extract(i.value,'$.id') AS id FROM orders o, json_each(o.items) i
     WHERE o.no > (SELECT COALESCE(MAX(no), 0) FROM orders) - 1000 AND o.created >= ? AND o.status <> 'cancelled'
     GROUP BY json_extract(i.value,'$.id') ORDER BY COUNT(*) DESC, SUM(json_extract(i.value,'$.qty')) DESC LIMIT 12) WHERE true ON CONFLICT (key) DO UPDATE SET value = excluded.value`).bind(now() - 30 * DAY),
+  // What is bought together in one order, by at least two different customers, so it never shows what one person buys.
+  db.prepare(`INSERT INTO shop (key, value) SELECT 'together', json_group_object(id, json(goes)) FROM (SELECT id, json_group_array(other) AS goes FROM (
+    WITH bought AS (SELECT DISTINCT o.no, o.user_id, json_extract(i.value,'$.id') AS id FROM orders o, json_each(o.items) i
+      WHERE o.no > (SELECT COALESCE(MAX(no), 0) FROM orders) - 1000 AND o.created >= ? AND o.status <> 'cancelled' AND o.user_id <> '')
+    SELECT a.id, b.id AS other FROM bought a JOIN bought b ON b.no = a.no AND b.id <> a.id GROUP BY a.id, b.id HAVING COUNT(DISTINCT a.user_id) > 1 ORDER BY COUNT(DISTINCT a.user_id) DESC, COUNT(*) DESC LIMIT 300) GROUP BY id) WHERE true
+    ON CONFLICT (key) DO UPDATE SET value = excluded.value`).bind(now() - 90 * DAY),
   db.prepare(`INSERT INTO shop (key, value) VALUES ('best_day', ?1) ON CONFLICT (key) DO UPDATE SET value = ?1`).bind(String(today()))]).catch(() => {});
 let bestFor = 0;
 // Shoppers see "a few left", not the exact count.
@@ -260,7 +266,7 @@ const resting = ({ open_from: from, open_to: to }) => {
 };
 const closedNow = (shop) => (shop.closed ? { closed: true, closed_note: shop.closed_note } : resting(shop) ? { closed: true, closed_note: `Opens at ${clockWords(shop.open_from)}.` } : { closed: false, closed_note: "" });
 const pointsOf = (shop) => (shop.points ? shop.points.split("\n") : []); // one on each line
-const forShoppers = (d) => ({ ...d, shop: { ...d.shop, ...closedNow(d.shop), best: JSON.parse(d.shop.best), points: pointsOf(d.shop), best_day: undefined, upi: undefined, fee: +d.shop.fee, editMinutes: d.shop.edit_on ? +d.shop.edit_minutes : 0 }, products: d.products.map(({ checked, stock, ...p }) => ({ ...p, stock: stock === null || stock > 5 ? "in" : stock > 0 ? "low" : "out", max: stock === null ? 50 : Math.min(stock, 50) })),
+const forShoppers = (d) => ({ ...d, shop: { ...d.shop, ...closedNow(d.shop), best: JSON.parse(d.shop.best), together: JSON.parse(d.shop.together), points: pointsOf(d.shop), best_day: undefined, upi: undefined, fee: +d.shop.fee, editMinutes: d.shop.edit_on ? +d.shop.edit_minutes : 0 }, products: d.products.map(({ checked, stock, ...p }) => ({ ...p, stock: stock === null || stock > 5 ? "in" : stock > 0 ? "low" : "out", max: stock === null ? 50 : Math.min(stock, 50) })),
   pricesChecked: d.products.every((p) => p.checked) });
 
 // Seconds left in which the customer may still change this order. Confirmed money ends it at once.

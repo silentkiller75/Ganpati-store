@@ -114,6 +114,22 @@ h3 button{border:0;background:none;padding:0;text-align:left;font-weight:700}
 .low{color:var(--red);font-weight:700}
 .off{background:var(--red);color:#fff;font:700 .95rem/1.6 Mukta,sans-serif;padding:0 .5rem;border-radius:.45rem}
 .shelf .off{position:absolute;top:0;left:.8rem;border-radius:0 0 .5rem .5rem}
+.shelf .off.big{font:700 1.2rem/1.2 var(--big);padding:.3rem .6rem .25rem}
+.save{display:none;color:var(--green);font-weight:700}
+:is(.deal,.deals) .save{display:block}
+/* Offers: a warm band across the page */
+.deals{position:relative;z-index:0;padding:1.25rem 0 1rem;margin-bottom:1.5rem}
+.deals::before{content:"";position:absolute;z-index:-1;inset:0 auto 0 calc(var(--out)*-1);width:100vw;background:#ffefbd}
+.deals.row{margin-top:2.25rem;padding-bottom:.25rem}
+.deals p:not(.card *){font-size:1.1rem}
+.deal{margin-bottom:2.25rem}
+.deals+.deal .cards{margin-top:.25rem}
+.feed{margin-top:2.25rem;margin-bottom:2rem}
+.feed .plain{margin:1.5rem auto 0;width:auto;display:block;padding-inline:2rem}
+.cart .row-of{margin:1.5rem 0 0;min-width:0}
+.cart>*{min-width:0}
+.cart .cards.row .card{flex-basis:9.5rem}
+#found+.row-of{margin-top:2.25rem}
 .shelf .ctl{position:absolute;z-index:1;right:.5rem;bottom:.5rem}
 .add,.want{height:2.75rem;padding:0 1.1rem;border-radius:.8rem;font-size:1.05rem}
 .add{background:#fff;border:1.5px solid var(--green);color:var(--green);min-width:4.5rem}
@@ -304,6 +320,7 @@ img.wait{background:linear-gradient(100deg,#e9ede7 35%,#f8faf7 50%,#e9ede7 65%) 
 @keyframes shine{to{background-position:0 0}}
 
 @media (min-width:64.01rem){
+  .cart .cards.row{--edge:.25rem}
   :root{--out:calc(max(0px,(100vw - 100rem)/2) + var(--edge))}
   .top-in,main,footer{max-width:none;margin-inline:max(0px,calc((100vw - 100rem)/2))}
   .top-in{gap:2rem}
