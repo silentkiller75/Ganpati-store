@@ -227,12 +227,12 @@ let cached = { at: 0 };
 async function catalogue(db, fresh) {
   if (!fresh && Date.now() - cached.at < 10000) return cached.data;
   const [shop, cats, prods] = await db.batch([
-    db.prepare(`SELECT key, value FROM shop WHERE key IN ('address','hours','phone','whatsapp','fee','upi','closed','closed_note','edit_on','edit_minutes','open_from','open_to','banner','banner_note','banner_to','points','best','best_day','together','wishes_off')`),
+    db.prepare(`SELECT key, value FROM shop WHERE key IN ('address','hours','phone','whatsapp','fee','upi','closed','closed_note','edit_on','edit_minutes','open_from','open_to','banner','banner_note','banner_to','points','best','best_day','together','wishes_off','wishes_dates')`),
     db.prepare(`SELECT id, name, tint, image FROM categories ORDER BY pos`),
     db.prepare(`SELECT id, cat, name, hi, size, mrp, price, stock, image, art, checked, fam, front FROM products ORDER BY pos, rowid`),
   ]);
   const data = {
-    shop: { address: "", hours: "", phone: "", whatsapp: "", fee: "4", upi: "", closed: "", closed_note: "", edit_on: "1", edit_minutes: "10", open_from: "", open_to: "", banner: "", banner_note: "", banner_to: "", points: "", best: "[]", best_day: "", together: "{}", wishes_off: "", ...Object.fromEntries(shop.results.map((r) => [r.key, r.value])) },
+    shop: { address: "", hours: "", phone: "", whatsapp: "", fee: "4", upi: "", closed: "", closed_note: "", edit_on: "1", edit_minutes: "10", open_from: "", open_to: "", banner: "", banner_note: "", banner_to: "", points: "", best: "[]", best_day: "", together: "{}", wishes_off: "", wishes_dates: "", ...Object.fromEntries(shop.results.map((r) => [r.key, r.value])) },
     categories: cats.results,
     products: together(prods.results).map((p) => ({ ...p, art: p.art ? JSON.parse(p.art) : null })),
   };
@@ -681,12 +681,17 @@ const routes = {
     await env.DB.batch(Object.entries(v).map(([k, x]) => env.DB.prepare(`INSERT INTO shop (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = ?2`).bind(k, x)));
     return reply({ ok: true });
   },
-  // The festivals that the store should not wish people. * stands for all of them.
+  // off: the festivals that the store should not wish people, with * for all of them. dates: the ones the owner moved, like holi:2027-03-22.
   "PUT /api/admin/wishes": async ({ env, body }) => {
-    const off = Array.isArray(body.off) ? [...new Set(body.off.map(String))] : [];
-    if (off.length > 40 || off.some((x) => !/^(\*|[a-z]{2,20})$/.test(x))) throw new Fail(400, "Reload this page and try again.");
-    await env.DB.prepare(`INSERT INTO shop (key, value) VALUES ('wishes_off', ?1) ON CONFLICT (key) DO UPDATE SET value = ?1`).bind(off.join(",")).run();
-    return reply({ off: off.join(",") });
+    const v = {}, real = (x) => { const t = Date.parse(x + "T00:00:00Z"); return t > 0 && new Date(t).toISOString().startsWith(x); };
+    for (const [k, form] of [["off", /^(\*|[a-z]{2,20})$/], ["dates", /^[a-z]{2,20}:20\d\d-\d\d-\d\d$/]]) {
+      if (body[k] === undefined) continue;
+      const list = Array.isArray(body[k]) ? [...new Set(body[k].map(String))] : [""];
+      if (list.length > 100 || list.some((x) => !form.test(x) || (k === "dates" && !real(x.split(":")[1])))) throw new Fail(400, "Reload this page and try again.");
+      v[k] = list.join(",");
+    }
+    if (Object.keys(v).length) await env.DB.batch(Object.entries(v).map(([k, x]) => env.DB.prepare(`INSERT INTO shop (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = ?2`).bind("wishes_" + k, x)));
+    return reply(v);
   },
   "PUT /api/admin/edits": async ({ env, body }) => {
     const minutes = Number(body.minutes);

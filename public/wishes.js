@@ -26,18 +26,30 @@ const WISHES = (() => {
   };
   const DAY = 86400000, INDIA = 19800000;
   const today = (at) => Math.floor((at + INDIA) / DAY), dayNo = (iso) => Date.parse(iso) / DAY;
-  const daysOf = (date, year) => (date.length === 5 ? [year - 1, year, year + 1].map((y) => `${y}-${date}`) : date.split(" ")).map(dayNo);
-  const all = (at = Date.now()) => {
-    const now = today(at), year = new Date(at + INDIA).getUTCFullYear();
+  // moved: the dates that the owner changed, like "holi:2027-03-22,eid:2027-03-11". Each counts for its own year.
+  const movesOf = (moved) => new Map((moved || "").split(",").filter(Boolean).map((x) => { const [id, iso] = x.split(":"); return [`${id}:${iso.slice(0, 4)}`, iso]; }));
+  const datesOf = (date, year) => (date.length === 5 ? [year - 1, year, year + 1].map((y) => `${y}-${date}`) : date.split(" "));
+  const all = (at = Date.now(), moved) => {
+    const now = today(at), year = new Date(at + INDIA).getUTCFullYear(), moves = movesOf(moved);
     return Object.entries(list).map(([id, [name, en, hi, look, art, date, before, after]]) => {
-      const day = daysOf(date, year).find((d) => d + after >= now); // the one that is on now, or else the next
+      const day = datesOf(date, year).map((iso) => dayNo(moves.get(`${id}:${iso.slice(0, 4)}`) || iso)).find((d) => d + after >= now); // the one that is on now, or else the next
       return { id, name, en: id === "newyear" ? `${en} ${new Date((day || now) * DAY).getUTCFullYear()}` : en, hi, look, art: art.split(" "), day, on: day !== undefined && now >= day - before, far: day === undefined ? Infinity : Math.abs(day - now) };
     });
   };
+  // One year for the calendar in admin: when each festival is, on which days it shows, and its day before the owner moved it.
+  const year = (y, moved) => {
+    const moves = movesOf(moved);
+    return Object.entries(list).flatMap(([id, [name, , , , , date, before, after]]) => {
+      const own = datesOf(date, y).find((iso) => iso.startsWith(`${y}-`));
+      if (!own) return [];
+      const day = dayNo(moves.get(`${id}:${y}`) || own);
+      return [{ id, name, day, own: dayNo(own), from: day - before, to: day + after }];
+    }).sort((a, b) => a.day - b.day);
+  };
   // off: the ids that the owner switched off, and * for all of them. On a shared day the festival of that very day wins.
-  const now = (off = "", at) => {
+  const now = (off = "", moved, at) => {
     const no = new Set(off.split(","));
-    return no.has("*") ? null : all(at).filter((w) => w.on && !no.has(w.id)).sort((a, b) => a.far - b.far)[0] || null;
+    return no.has("*") ? null : all(at, moved).filter((w) => w.on && !no.has(w.id)).sort((a, b) => a.far - b.far)[0] || null;
   };
 
   // ---- drawings, each in a 48 by 48 box ----
@@ -71,6 +83,7 @@ const WISHES = (() => {
   // A few larger ones around the greeting. Phones show the first three, which stand clear of the words. They come in one after the other and then stay still.
   const SPOTS = [[50, 1, 3.2, 10], [91, 2, 3, 14], [94, 64, 2.4, -8], [47, 66, 2.6, -10], [1, 3, 2.4, -14]];
   const around = (w) => `<div class="wish-art" aria-hidden="true">${SPOTS.map(([x, y, size, turn], i) => `<svg viewBox="0 0 48 48" style="left:${x}%;top:${y}%;--size:${size}rem;--turn:${turn}deg;--n:${i}">${draw(w, w.art[0] === "flag" ? 1 + i % 2 : i)}</svg>`).join("")}</div>`;
-  return { all, now, garland, around, when: (day) => new Date(day * DAY).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }) };
+  const icon = (id) => `<svg viewBox="0 0 48 48" aria-hidden="true">${drawings[list[id][4].split(" ")[0]](0)}</svg>`;
+  return { all, now, year, garland, around, icon, LAST: 2032, when: (day) => new Date(day * DAY).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }) };
 })();
 if (typeof module !== "undefined") module.exports = WISHES;

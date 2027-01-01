@@ -224,7 +224,7 @@
         <h2 class="a-part">Home page banner</h2><label for="s-banner">Big words</label><input id="s-banner" name="banner" value="${esc(s.banner)}" maxlength="60" placeholder="10% off all atta this week"><p class="hint">Leave this empty and the store writes a line by itself. To choose the products shown there, turn on “Show at the top” in Products.</p>
         <label for="s-banner_note">Small line</label><input id="s-banner_note" name="banner_note" value="${esc(s.banner_note)}" maxlength="100" placeholder="Till Sunday">
         <label for="s-banner_to">Its button opens</label><select id="s-banner_to" name="banner_to">${[["", "Nothing, no button"], ["offers", "Everything on offer"], ...data.categories.map((c) => [c.id, c.name])].map(([k, v]) => `<option value="${esc(k)}" ${k === s.banner_to ? "selected" : ""}>${esc(v)}</option>`).join("")}</select><p class="hint">These are only words. To lower the prices too, set the discount in Products.</p><button class="go">Save</button></form>
-        <div class="panel"><h2>Festival wishes</h2><p>On these days the store changes its colours and greets people by itself. Your banner words still show, under the greeting. Changes here save by themselves.</p><div id="w-days">${wishDays()}</div></div>
+        <div class="panel"><h2>Festival wishes</h2><p class="sub">The store changes its colours and greets people on these days.</p><div id="w-days">${wishDays()}</div></div>
         <div class="panel"><h2>Backup</h2><p>One file with all your products, photos, customers and orders. Keep it in Google Drive or on a computer, and don't share it: it holds your customers' details.</p><p class="sub" id="b-last">${backupLast()}</p><p class="sub" id="b-space">${spaceWords()}</p><button type="button" class="btn main" data-a="backup">Download backup</button></div>`);
     },
     async report() {
@@ -360,9 +360,44 @@
     ${o.status === "cancelled" ? "" : `<label class="a-tick paid"><input type="checkbox" data-o="done" ${o.status === "done" ? "checked" : ""}>Paid</label>`}
     ${o.phone || o.status === "new" ? `<div class="a-jobs">${o.phone ? `<a class="btn${o.lacks.length && o.status === "new" ? " main" : ""}" href="${waTo(o.phone, updateText(o))}" target="_blank" rel="noopener">${o.lacks.length && o.status === "new" ? "Tell the customer" : "Send update"}</a>` : ""}${/^https:/.test(o.khata_link) ? `<a class="btn" href="${esc(o.khata_link)}" target="_blank" rel="noopener">Open Khatabook</a>` : ""}${o.status === "new" && o.items.length ? `<button type="button" class="btn" data-a="lacking" aria-expanded="${lacking === o.no}">${lacking === o.no ? "Close" : "Item not available"}</button>` : ""}${o.status === "new" ? `<button type="button" class="btn danger" data-a="cancel-order">Cancel order</button>` : ""}</div>` : ""}</li>`;
   const wishesOff = () => new Set((data.shop.wishes_off || "").split(",").filter(Boolean));
+  // The festival calendar: one month at a time. cal holds the month, the chosen festival, and whether its new day is being picked.
+  let cal = null;
+  const monthAt = (day) => { const d = new Date(day * 864e5); return { y: d.getUTCFullYear(), m: d.getUTCMonth() }; };
+  const inMonth = () => WISHES.year(cal.y, data.shop.wishes_dates).filter((w) => monthAt(w.day).m === cal.m);
+  const shortDay = (day) => WISHES.when(day).replace(/ \d{4}$/, "");
   const wishDays = () => {
     const off = wishesOff(), none = off.has("*"), box = (id, name, on) => `<label class="a-front"><input type="checkbox" role="switch" data-f="wish" data-id="${id}" ${on ? "checked" : ""}>${name}</label>`;
-    return `${box("*", "<b>Wish people on festivals</b>", !none)}${none ? "" : `<ul class="a-wishes">${WISHES.all().filter((w) => w.day !== undefined).sort((a, b) => a.day - b.day).map((w) => `<li>${box(w.id, w.name, !off.has(w.id))}<span class="sub">${w.on ? "On now" : WISHES.when(w.day)}</span><button type="button" class="btn" data-a="wish" data-v="${w.id}" aria-label="See the ${w.name} look">See it</button></li>`).join("")}</ul><p class="hint">Eid can move by a day with the moon. You can also turn a day off here.</p>`}`;
+    const top = box("*", "<b>Wish people on festivals</b>", !none);
+    if (none) return top;
+    if (!cal) { const next = WISHES.all(undefined, data.shop.wishes_dates).filter((w) => w.day !== undefined).sort((a, b) => a.day - b.day)[0]; cal = { ...monthAt(next.day), id: next.id, move: false }; }
+    const first = Date.UTC(cal.y, cal.m, 1) / 864e5, days = new Date(Date.UTC(cal.y, cal.m + 1, 0)).getUTCDate(), year = WISHES.year(cal.y, data.shop.wishes_dates), w = year.find((x) => x.id === cal.id);
+    const start = cal.move ? cal.y : monthAt(dayNo()).y, end = cal.move ? cal.y : WISHES.LAST;
+    const cell = (day) => {
+      const here = year.filter((x) => x.day === day), around = year.filter((x) => !off.has(x.id) && day >= x.from && day <= x.to), hit = here.find((x) => x.id === cal.id) || here[0] || around[0], n = new Date(day * 864e5).getUTCDate();
+      const look = `class="${around.length ? "lit" : ""}${here.length && here.every((x) => off.has(x.id)) ? " off" : ""}" ${day === dayNo() ? `aria-current="date"` : ""}`, inside = `${n}${here.length ? WISHES.icon(hit.id) : ""}`;
+      return cal.move || hit ? `<button type="button" ${look} data-a="w-day" data-v="${day}" ${cal.move ? "" : `data-id="${hit.id}" aria-pressed="${hit.id === cal.id}"`} aria-label="${shortDay(day)}${here.length ? ", " + here.map((x) => x.name).join(", ") : ""}">${inside}</button>` : `<span ${look}>${inside}</span>`;
+    };
+    const same = w ? year.filter((x) => x.day === w.day) : []; // two festivals on one day get a button each
+    const shown = w && (w.from === w.to ? WISHES.when(w.day) : `${WISHES.when(w.day)}, shown ${monthAt(w.from).m === monthAt(w.to).m ? shortDay(w.from).split(" ")[0] : shortDay(w.from)} to ${shortDay(w.to)}`);
+    return `${top}<div class="w-cal"><div class="w-head"><button type="button" class="btn" data-a="w-go" data-v="-1" aria-label="Month before" ${cal.y <= start && !cal.m ? "disabled" : ""}>‹</button><b>${new Date(first * 864e5).toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" })}</b><button type="button" class="btn" data-a="w-go" data-v="1" aria-label="Next month" ${cal.y >= end && cal.m === 11 ? "disabled" : ""}>›</button></div>
+      <div class="w-grid">${["S", "M", "T", "W", "T", "F", "S"].map((x) => `<i aria-hidden="true">${x}</i>`).join("")}${"<i></i>".repeat((first + 4) % 7)}${[...Array(days).keys()].map((i) => cell(first + i)).join("")}</div>
+      ${cal.move ? `<div class="w-one w-do"><b>Tap the new day for ${w.name}</b><button type="button" class="btn" data-a="w-stay">Cancel</button></div>`
+      : `${same.length > 1 ? `<div class="w-names">${same.map((x) => `<button type="button" class="chip" data-a="w-name" data-v="${x.id}" aria-pressed="${x.id === cal.id}">${x.name}</button>`).join("")}</div>` : ""}
+      ${w ? `<div class="w-one"><p><b>${w.name}</b><br><span class="sub">${shown}${w.day === w.own ? "" : `. Moved from ${shortDay(w.own)}.`}</span></p><div class="w-do">${box(w.id, "Show", !off.has(w.id))}<button type="button" class="btn" data-a="w-move">Change date</button><button type="button" class="btn" data-a="wish" data-v="${w.id}">See it</button>${w.day === w.own ? "" : `<button type="button" class="btn" data-a="w-back">Back to ${shortDay(w.own)}</button>`}</div></div>` : `<p class="sub">No festivals this month.</p>`}`}</div>`;
+  };
+  const drawWishes = (focus) => { $("w-days").innerHTML = wishDays(); $("w-days").querySelector(focus)?.focus(); };
+  const saveWishes = async (change, done) => {
+    const r = await run(() => api("PUT", "/admin/wishes", change), done);
+    if (r) { data.shop.wishes_off = r.off ?? data.shop.wishes_off; data.shop.wishes_dates = r.dates ?? data.shop.wishes_dates; }
+    return r;
+  };
+  // Keeps the chosen festival's date for this year only. Dates of past years are dropped.
+  const moveWish = async (day) => {
+    const w = WISHES.year(cal.y).find((x) => x.id === cal.id), now = monthAt(dayNo()).y;
+    const rest = (data.shop.wishes_dates || "").split(",").filter((x) => x && !x.startsWith(`${w.id}:${cal.y}-`) && Number(x.split(":")[1].slice(0, 4)) >= now);
+    if (!await saveWishes({ dates: day === w.own ? rest : [...rest, `${w.id}:${iso(day)}`] }, `${w.name} is on ${WISHES.when(day)}`)) return;
+    cal = { ...monthAt(day), id: w.id, move: false };
+    drawWishes("[data-a=w-move]");
   };
   const openBar = () => data.shop.closed ? `<div class="a-bar shut"><span class="dot"></span><b>Shop is closed. No new orders.</b><button type="button" class="btn main" data-a="open">Open the shop</button></div>`
     : data.resting ? `<div class="a-bar shut"><span class="dot"></span><b>Closed for now. Opens by itself at ${data.times.from}.</b><span class="sub">Change the times in Shop details.</span></div>`
@@ -434,10 +469,8 @@
   const changeWish = async (input) => {
     const off = wishesOff(), id = input.dataset.id;
     input.checked ? off.delete(id) : off.add(id);
-    const r = await run(() => api("PUT", "/admin/wishes", { off: [...off] }), input.checked ? "Turned on" : "Turned off");
-    if (!r) { input.checked = !input.checked; return; }
-    data.shop.wishes_off = r.off;
-    if (id === "*") { $("w-days").innerHTML = wishDays(); $("w-days").querySelector("input").focus(); }
+    if (!await saveWishes({ off: [...off] }, input.checked ? "Turned on" : "Turned off")) { input.checked = !input.checked; return; }
+    drawWishes(`[data-id="${id}"][data-f]`);
   };
   const shelf = new Map(); // the count each product had when it was switched off, in case that was a slip
   const saveRow = (p, done = `${p.name} saved`) => {
@@ -700,6 +733,17 @@
   // ---- events ----
   const acts = {
     wish: (b) => { trying = b.dataset.v; location.hash = "store"; },
+    "w-go": (b) => {
+      const d = new Date(Date.UTC(cal.y, cal.m + Number(b.dataset.v), 1));
+      cal = { ...cal, y: d.getUTCFullYear(), m: d.getUTCMonth() };
+      if (!cal.move) cal.id = inMonth()[0]?.id || "";
+      drawWishes(`[data-a=w-go][data-v="${b.dataset.v}"]`);
+    },
+    "w-day": (b) => { if (cal.move) return moveWish(Number(b.dataset.v)); cal.id = b.dataset.id; drawWishes(`[data-a=w-day][data-v="${b.dataset.v}"]`); },
+    "w-name": (b) => { cal.id = b.dataset.v; drawWishes(`[data-a=w-name][data-v=${cal.id}]`); },
+    "w-move": () => { cal.move = true; drawWishes("[data-a=w-stay]"); },
+    "w-stay": () => { cal = { ...monthAt(WISHES.year(cal.y, data.shop.wishes_dates).find((x) => x.id === cal.id).day), id: cal.id, move: false }; drawWishes("[data-a=w-move]"); },
+    "w-back": () => moveWish(WISHES.year(cal.y).find((x) => x.id === cal.id).own),
     tab: (b) => { tab = b.dataset.v; frame(); view.querySelector(`[data-v=${tab}]`).focus(); },
     logout: async () => { await run(() => api("POST", "/admin/logout", {})); data = null; login(); },
     "more-people": () => findPeople($("p-find").value, people.length),

@@ -184,5 +184,13 @@ await test("festival wishes: the owner can switch days off, and shoppers' phones
   assert.equal((await go("guest", "PUT", "/api/admin/wishes", { off: ["*"] })).status, 401);
   assert.equal(await told(), "holi,eid");
   assert.equal((await off([])).off, "");
+  const move = (x) => go("owner", "PUT", "/api/admin/wishes", { dates: x }), dates = async () => (await go("guest", "GET", "/api/shop")).shop.wishes_dates;
+  await off(["holi"]);
+  assert.equal((await move(["eid:2027-03-11"])).dates, "eid:2027-03-11");
+  assert.equal(await dates(), "eid:2027-03-11");
+  assert.equal(await told(), "holi", "moving a date leaves the switched-off days as they are");
+  for (const bad of ["eid:2027-02-30", "eid:2027-13-01", "eid", "<b>:2027-03-11"]) assert.equal((await move([bad])).status, 400, bad);
+  assert.equal((await go("guest", "PUT", "/api/admin/wishes", { dates: [] })).status, 401);
+  assert.equal(await dates(), "eid:2027-03-11");
 });
 console.log("Alert checks passed.");

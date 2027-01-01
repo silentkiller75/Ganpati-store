@@ -60,7 +60,7 @@ async function loadShop() {
   DB = await api("GET", "/shop");
   byId = new Map(DB.products.map((p) => [p.id, p]));
   guide = suggester(DB.products);
-  localStorage.setItem(OFF, DB.shop.wishes_off || ""); // so that the next visit opens in the right colours
+  localStorage.setItem(OFF, `${DB.shop.wishes_off}|${DB.shop.wishes_dates}`); // so that the next visit opens in the right colours
   families = new Map();
   for (const p of DB.products) if (p.fam) families.set(p.fam, [...(families.get(p.fam) || []), p]);
   // What this order already holds is still theirs to keep.
@@ -169,7 +169,7 @@ const feed = (shown = []) => { // shown: what the page has already
 // The festival that the store wishes people today, if any. trying is the one that the owner is looking at from admin.
 let trying = "";
 const OFF = "ganpati-wishes-off";
-const wish = () => trying ? WISHES.all().find((w) => w.id === trying) : WISHES.now(DB.shop.wishes_off ?? localStorage.getItem(OFF) ?? "");
+const wish = () => trying ? WISHES.all().find((w) => w.id === trying) : WISHES.now(...(DB.shop.wishes_off === undefined ? (localStorage.getItem(OFF) || "").split("|") : [DB.shop.wishes_off, DB.shop.wishes_dates]));
 const dress = (w) => {
   document.body.dataset.wish = w?.look || "";
   document.querySelector("meta[name=theme-color]").content = getComputedStyle(document.body).getPropertyValue("--sun").trim();

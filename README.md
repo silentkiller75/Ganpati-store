@@ -68,7 +68,7 @@ Needs Node 22. Copy `.dev.vars.example` to `.dev.vars`, then `npm install` and `
 - The store offers its app 5 seconds after someone opens it, again after 3 days, then once a week. It stops once the app is installed. See `offerApp` in `public/app.js`.
 - **Something ran out:** turn off **In stock** next to a product in admin. If it is already in an order, tap **Item not available** there: it leaves the order, the total goes down, the store shows it as out of stock, and **Tell the customer** has the message ready.
 - **Top of the home page:** turn on **Show at the top** next to a product in admin, up to 12. They fill the picture area in the order you turn them on: the first 3 with a photo, or up to 5 drawings if none has one. Ones out of stock wait until they are back. With none chosen, the store uses everything on discount, biggest saving first.
-- **Festival wishes:** on festivals and national days the store changes its colours and greets people by itself. Switch days off in Shop details. The dates are in `public/wishes.js`; those that follow the moon are listed up to 2032.
+- **Festival wishes:** on festivals and national days the store changes its colours and greets people by itself. The calendar in Shop details switches a day off, moves it for that year, or shows how it looks. The dates are in `public/wishes.js`; those that follow the moon are listed up to 2032.
 - **Home page banner:** in admin, under Shop details. Left empty, the store writes a line by itself.
 - **Best sellers** on the home page come from the last 30 days of orders and are worked out once a day.
 - `npm run demo` builds `demo/out`, a practice copy that runs entirely in the browser
