@@ -134,7 +134,12 @@ function resift() {
 }
 const known = (ids) => (ids || []).map((id) => byId.get(id)).filter((p) => p && p.stock !== "out");
 const onOffer = () => DB.products.filter((p) => p.mrp > p.price && p.stock !== "out").sort(byOffer);
-const shelf = (title, all, link = "", list = oneEach(all)) => (list.length ? `<section class="row-of"><div class="head"><h2>${title}</h2>${link}</div><ul class="cards row" tabindex="0" aria-label="${title}">${list.slice(0, 12).map(card).join("")}</ul></section>` : "");
+// The arrow at the end of a row: to all of the row's own list if it has a page, or else to the full menu.
+const onward = (link) => {
+  const own = link.match(/href="([^"]+)"/);
+  return link && !own ? "" : `<li class="onward"><a href="${own ? own[1] : "#menu"}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>${own ? "See all" : "Full menu"}</a></li>`;
+};
+const shelf = (title, all, link = "", list = oneEach(all)) => (list.length ? `<section class="row-of"><div class="head"><h2>${title}</h2>${link}</div><ul class="cards row" tabindex="0" aria-label="${title}">${list.slice(0, 12).map(card).join("")}${onward(link)}</ul></section>` : "");
 
 // ---- you may also like: see suggest.js ----
 // The products this customer opened last, kept on this phone only.
@@ -223,10 +228,12 @@ const hero = () => {
   return `<section class="hero"${w ? ` data-day="${w.id}"` : ""}>${w ? WISHES.around(w) : ""}<div><h1>${words}</h1>${w ? `<p class="wish-hi" lang="hi">${w.hi}</p>` : ""}<p>${w && banner ? `<b>${esc(banner)}</b>${small ? `<br>${esc(small)}` : ""}` : banner && small ? esc(small) : `${banner || w || offers.length ? "" : "Groceries, snacks and everyday needs. "}${line}`}</p>${button}</div>
     <div class="hero-pic">${photos.length > (top.length ? 0 : 2) || !drawn.length ? `<div class="fan">${photos.map(productArt).join("")}</div>` : categoryArt({}, drawn)}</div></section>${garland(w)}`;
 };
-const home = () => `${hero()}${notices("store")}${backShelf()}${usualBox()}${shelf("Buy again", usual())}${shelf("Best sellers", known(DB.shop.best).length > 3 ? known(DB.shop.best) : [])}
-  <h2>Shop by category</h2><ul class="cats">${DB.categories.filter((c) => inCat(c.id).length).map((c) =>
-  `<li><a href="#${c.id}"><span class="tile" style="--tint:${esc(c.tint)}">${categoryArt(c, oneEach(inCat(c.id)))}</span>${esc(c.name)}</a></li>`).join("")}</ul>
+const home = () => `${hero()}${notices("store")}${backShelf()}${usualBox()}${shelf("Buy again", usual())}${shelf("Best sellers", known(DB.shop.best).length > 3 ? known(DB.shop.best) : [])}${byCategory()}
   ${onOffer().length ? `<div class="deals row">${shelf("Offers", myOffers(), `<a href="#offers">See all</a>`)}</div>` : ""}${feed(backAgain())}${installPanel()}`;
+const byCategory = () => `<h2>Shop by category</h2><ul class="cats">${DB.categories.filter((c) => inCat(c.id).length).map((c) =>
+  `<li><a href="#${c.id}"><span class="tile" style="--tint:${esc(c.tint)}">${categoryArt(c, oneEach(inCat(c.id)))}</span>${esc(c.name)}</a></li>`).join("")}</ul>`;
+// Everything in the shop on one page: what suits this customer first, then the rest with "Show more".
+const menuPage = () => `${rail("menu")}<h1>Full menu</h1>${feed()}${byCategory()}`;
 // Every category page has the others one tap away.
 const rail = (id) => `<nav class="rail" aria-label="Categories"><a href="#store">All</a>${onOffer().length ? `<a href="#offers" ${id === "offers" ? `aria-current="page"` : ""}>Offers</a>` : ""}${DB.categories.filter((c) => inCat(c.id).length).map((c) => `<a href="#${c.id}" ${c.id === id ? `aria-current="page"` : ""}>${esc(c.name)}</a>`).join("")}</nav>`;
 const category = (c) => `${rail(c.id)}<h1>${esc(c.name)}</h1>${products(inCat(c.id))}${pairsWell(inCat(c.id))}`;
@@ -567,7 +574,7 @@ async function render() {
   const nav = ["cart", "orders", "account"].includes(page) ? page : "store";
   let html;
   try {
-    html = q ? results(q) : page === "offers" && onOffer().length ? offersPage() : page === "cart" ? cartPage() : page === "orders" ? await ordersPage() : page === "account" ? await accountPage() : c ? category(c) : home();
+    html = q ? results(q) : page === "offers" && onOffer().length ? offersPage() : page === "menu" ? menuPage() : page === "cart" ? cartPage() : page === "orders" ? await ordersPage() : page === "account" ? await accountPage() : c ? category(c) : home();
   } catch (e) {
     if (e.status === 401) { user = null; showUser(); html = needLogin("orders"); } else html = `<div class="empty"><p>${esc(e.message)}</p><button type="button" class="go" data-act="retry">Try again</button></div>`;
   }
@@ -575,7 +582,7 @@ async function render() {
   $("view").innerHTML = html.startsWith(`<section class="hero"`) ? html : notices(page) + html;
   const here = $("view").querySelector(".rail [aria-current]");
   if (here) here.parentElement.scrollLeft = here.offsetLeft - (here.parentElement.clientWidth - here.offsetWidth) / 2;
-  document.title = `${q ? "Search" : { cart: "Your cart", orders: "Your orders", account: "Account", offers: "Offers" }[page] || c?.name || "Shop groceries"} | Ganpati Mart`;
+  document.title = `${q ? "Search" : { cart: "Your cart", orders: "Your orders", account: "Account", offers: "Offers", menu: "Full menu" }[page] || c?.name || "Shop groceries"} | Ganpati Mart`;
   document.querySelectorAll("[data-nav]").forEach((a) => a.dataset.nav === nav ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current"));
   badge();
 }

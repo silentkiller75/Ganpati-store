@@ -106,6 +106,9 @@ main{padding-top:1.25rem;min-height:55vh}
 .cards{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:1.75rem 1.1rem;margin-top:1rem}
 .cards.row{display:flex;gap:.9rem;overflow-x:auto;scroll-snap-type:x proximity;scrollbar-width:none;margin:.75rem calc(var(--edge)*-1) 0;padding:.25rem var(--edge)}
 .cards.row::-webkit-scrollbar{display:none}
+.onward{flex:0 0 7.5rem;scroll-snap-align:end}
+.onward a{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.6rem;height:100%;min-height:8rem;border:1px solid var(--line);border-radius:1.1rem;background:var(--card);color:var(--green);font-weight:700;text-decoration:none}
+.onward svg{width:3rem;height:3rem;padding:.75rem;border-radius:50%;background:var(--green);fill:none;stroke:#fff;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}
 .cards.row .card{flex:0 0 11.5rem;scroll-snap-align:start;scroll-margin-left:var(--edge)}
 .card{position:relative;display:flex;flex-direction:column}
 .shelf{position:relative;margin-bottom:.6rem}
