@@ -376,7 +376,9 @@ function fly(from) {
 // ---- cart and orders ----
 const forDelivery = (o) => o.address !== ""; // "" means the customer collects it
 const feeLine = (fee) => (fee ? `<p class="fee"><span>Delivery charge</span><span>${rupees(fee)}</span></p>` : "");
-const fee = () => (deliver && cart.size ? DB.shop.fee : 0); // added to the cart's total only when we deliver
+const oneMilk = () => cart.size === 1 && [...cart].every(([id, q]) => q === 1 && byId.get(id)?.milk); // a milk packet alone costs less to deliver
+const toDeliver = () => (oneMilk() ? DB.shop.feeMilk : DB.shop.fee);
+const fee = () => (deliver && cart.size ? toDeliver() : 0); // added to the cart's total only when we deliver
 const PAY = { cod: "Cash on delivery", upi: "UPI in advance", khata: "Udhaar" };
 const payName = (o) => (o.pay === "cod" && !forDelivery(o) ? "Cash at the shop" : PAY[o.pay]) + (o.pay === "upi" ? (o.paid || o.status === "done" ? ", paid" : ", not confirmed yet") : "");
 const howLines = (o) => `<dl class="how">${o.address === null ? "" : `<div><dt>${o.address ? "Deliver to" : "Collect"}</dt><dd>${o.address ? esc(o.address) : "From the shop"}</dd></div>`}<div><dt>Payment</dt><dd>${payName(o)}</dd></div></dl>`;
@@ -406,7 +408,7 @@ const whereTo = () => {
   return `${points.length ? `<fieldset><legend>Where should we deliver?</legend>${points.map((x) => radio("point", esc(x), esc(now), esc(x))).join("")}${radio("point", "?other", now, "Somewhere else")}</fieldset>` : ""}
   ${now === "?other" ? `<label for="address">Delivery address</label><textarea id="address" rows="3" maxlength="300" autocomplete="street-address" placeholder="House, street, area, landmark">${esc(address)}</textarea>` : ""}`;
 };
-const checkout = () => `<fieldset><legend>How do you want it?</legend>${radio("deliver", "yes", deliver ? "yes" : "no", "Deliver it", DB.shop.fee ? `${rupees(DB.shop.fee)} delivery charge` : "")}${radio("deliver", "no", deliver ? "yes" : "no", "I'll collect it")}</fieldset>
+const checkout = () => `<fieldset><legend>How do you want it?</legend>${radio("deliver", "yes", deliver ? "yes" : "no", "Deliver it", toDeliver() ? `${rupees(toDeliver())} delivery charge${oneMilk() && DB.shop.feeMilk < DB.shop.fee ? " for one milk packet" : ""}` : "")}${radio("deliver", "no", deliver ? "yes" : "no", "I'll collect it")}</fieldset>
   ${deliver ? whereTo() : ""}
   <p class="fee paying"><span>Payment</span><b>${payName({ pay: "cod", address: deliver ? "x" : "" })}</b></p>`;
 const lines = () => [...cart.keys(), ...wanted].map((id) => {

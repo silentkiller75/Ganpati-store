@@ -13,6 +13,7 @@
 }
 *{box-sizing:border-box}
 html{scroll-padding-top:6rem}
+html{overflow-x:clip} /* so that the body cuts off what sticks out, and a phone never makes the page wider than its screen */
 body{margin:0;background:var(--bg);color:var(--ink);font:400 1rem/1.45 Mukta,sans-serif;padding-bottom:6rem;overflow-x:clip}
 h1,h2,h3,p,ul,dl,dd{margin:0;padding:0}
 ul{list-style:none}
@@ -68,6 +69,8 @@ main{padding-top:1.25rem;min-height:55vh}
 .hero-pic svg{width:100%;height:18rem;filter:none}
 .fan{display:flex;justify-content:center}
 .fan img{width:38%;aspect-ratio:1;object-fit:cover;border-radius:1.25rem;border:4px solid #fff;margin-inline:-3%;transform:rotate(-6deg)}
+.fan img:first-child{margin-left:0}
+.fan img:last-child{margin-right:0}
 .fan img:nth-child(2){transform:translateY(-8%);z-index:1}
 .fan img:nth-child(3){transform:rotate(6deg)}
 .toran{position:relative;left:calc(var(--out)*-1);width:100vw;height:46px;margin:-3px 0 .75rem}
@@ -357,16 +360,24 @@ img.wait{background:linear-gradient(100deg,#e9ede7 35%,#f8faf7 50%,#e9ede7 65%) 
 }
 @media (max-width:80rem){.cards{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media (max-width:64rem){
-  .cats{grid-template-columns:repeat(4,minmax(0,1fr))}
-  .cards{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .cats{grid-template-columns:repeat(6,minmax(0,1fr))}
   .dock{position:fixed;z-index:3;background:var(--card);border:solid var(--line);view-transition-name:dock;inset:auto 0 0;justify-content:space-around;border-width:1px 0 0;padding-bottom:env(safe-area-inset-bottom)}
-  .cart{grid-template-columns:minmax(0,1fr);gap:1rem}
-  .bill{position:static}
-  .cartbar{position:fixed;z-index:2;inset:auto .75rem calc(4.4rem + env(safe-area-inset-bottom) + .6rem);display:flex;justify-content:space-between;align-items:center;min-height:3.3rem;padding:.5rem 1.2rem;border-radius:1rem;background:var(--green);color:#fff;text-decoration:none;box-shadow:0 10px 24px -8px #14251b99;view-transition-name:cartbar;font-family:var(--big);font-size:1.1rem}
+  .cartbar{position:fixed;z-index:2;inset:auto .75rem calc(4.4rem + env(safe-area-inset-bottom) + .6rem);display:flex;justify-content:space-between;align-items:center;min-height:3.3rem;max-width:32rem;margin-inline:auto;padding:.5rem 1.2rem;border-radius:1rem;background:var(--green);color:#fff;text-decoration:none;box-shadow:0 10px 24px -8px #14251b99;view-transition-name:cartbar;font-family:var(--big);font-size:1.1rem}
   body:has(.cartbar:not([hidden])){padding-bottom:10.5rem}
   #getapp{left:.75rem;right:.75rem;bottom:calc(4.4rem + env(safe-area-inset-bottom) + .6rem);width:auto;margin-inline:auto;max-width:28rem}
 }
+@media (min-width:44.01rem) and (max-width:64rem){ /* tablets */
+  .hero{min-height:16rem}
+  .hero-pic svg{height:15rem}
+  .fan{max-width:26rem;margin-inline:auto 0}
+}
+@media (max-width:56rem){
+  .cards{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .cart{grid-template-columns:minmax(0,1fr);gap:1rem}
+  .bill{position:static}
+}
 @media (max-width:44rem){
+  .cats{grid-template-columns:repeat(4,minmax(0,1fr))}
   .top{top:-3rem}
   .top-in{flex-direction:column;align-items:stretch;gap:0;padding-block:0 .7rem}
   .brand{height:3rem;align-items:center;font-size:1.5rem}
@@ -378,7 +389,7 @@ img.wait{background:linear-gradient(100deg,#e9ede7 35%,#f8faf7 50%,#e9ede7 65%) 
   .hero .go{min-height:2.75rem;padding:.5rem 1rem;margin-top:.7rem;font-size:1.05rem}
   .hero-pic svg{height:10.5rem}
   .hero-pic{margin-right:-.75rem}
-  .fan img{width:52%;margin-inline:-9%;border-width:3px}
+  .fan img{width:42%;margin-inline:-7.5%;border-width:3px}
   h1{font-size:1.6rem}
   .cats{gap:.9rem .6rem}
   .cats a{font-size:.875rem;line-height:1.15}

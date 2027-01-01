@@ -59,6 +59,7 @@ const UPGRADES = [
   `ALTER TABLE orders ADD COLUMN lacks TEXT NOT NULL DEFAULT '[]'`, // what the owner took out because the shop didn't have it: [{ id, name, size, qty }]
   // "Money received" and "Paid" became one tick. Safe to run again: nothing sets paid any more.
   `UPDATE orders SET status = 'done' WHERE paid = 1 AND status NOT IN ('done', 'cancelled')`,
+  `ALTER TABLE products ADD COLUMN milk INTEGER`, // 1 = a milk packet, 0 = not, NULL = its name decides
 ];
 // Counts the changes, so adding one above is enough for every existing database to get it.
 const SCHEMA = "u" + UPGRADES.length;
@@ -225,18 +226,21 @@ const together = (list) => {
   list.forEach((p, i) => { p.fam && !at.has(p.fam) && at.set(p.fam, i); });
   return at.size ? list.map((p, i) => [p.fam ? at.get(p.fam) : i, p]).sort((a, b) => a[0] - b[0] || a[1].mrp - b[1].mrp).map((x) => x[1]) : list;
 };
+// One milk packet and nothing else has its own, smaller delivery charge. The owner can say what counts as milk; otherwise the name does.
+const saysMilk = (p) => /\b(milk|doodh|dudh)\b|\bamul (taaza|gold|shakti)\b|दूध/i.test(`${p.name} ${p.hi}`) && !/dairy milk|choco|shake|powder|condensed|soap|wash|lotion|cream|bikis|biscuit|cookie|rusk|bread|cake|toffee|candy|badam|butter|ghee|flavou?red|चॉकलेट/i.test(p.name);
+const feeFor = (shop, items, products) => (items.length === 1 && items[0].qty === 1 && products.find((p) => p.id === items[0].id)?.milk ? Math.min(+shop.fee, +shop.fee_milk) : +shop.fee);
 let cached = { at: 0 };
 async function catalogue(db, fresh) {
   if (!fresh && Date.now() - cached.at < 10000) return cached.data;
   const [shop, cats, prods] = await db.batch([
-    db.prepare(`SELECT key, value FROM shop WHERE key IN ('address','hours','phone','whatsapp','fee','upi','closed','closed_note','edit_on','edit_minutes','open_from','open_to','banner','banner_note','banner_to','points','best','best_day','together','wishes_off','wishes_dates')`),
+    db.prepare(`SELECT key, value FROM shop WHERE key IN ('address','hours','phone','whatsapp','fee','fee_milk','upi','closed','closed_note','edit_on','edit_minutes','open_from','open_to','banner','banner_note','banner_to','points','best','best_day','together','wishes_off','wishes_dates')`),
     db.prepare(`SELECT id, name, tint, image FROM categories ORDER BY pos`),
-    db.prepare(`SELECT id, cat, name, hi, size, mrp, price, stock, image, art, checked, fam, front FROM products ORDER BY pos, rowid`),
+    db.prepare(`SELECT id, cat, name, hi, size, mrp, price, stock, image, art, checked, fam, front, milk FROM products ORDER BY pos, rowid`),
   ]);
   const data = {
-    shop: { address: "", hours: "", phone: "", whatsapp: "", fee: "4", upi: "", closed: "", closed_note: "", edit_on: "1", edit_minutes: "10", open_from: "", open_to: "", banner: "", banner_note: "", banner_to: "", points: "", best: "[]", best_day: "", together: "{}", wishes_off: "", wishes_dates: "", ...Object.fromEntries(shop.results.map((r) => [r.key, r.value])) },
+    shop: { address: "", hours: "", phone: "", whatsapp: "", fee: "4", fee_milk: "1", upi: "", closed: "", closed_note: "", edit_on: "1", edit_minutes: "10", open_from: "", open_to: "", banner: "", banner_note: "", banner_to: "", points: "", best: "[]", best_day: "", together: "{}", wishes_off: "", wishes_dates: "", ...Object.fromEntries(shop.results.map((r) => [r.key, r.value])) },
     categories: cats.results,
-    products: together(prods.results).map((p) => ({ ...p, art: p.art ? JSON.parse(p.art) : null })),
+    products: together(prods.results).map((p) => ({ ...p, milk: p.milk === null ? saysMilk(p) : !!p.milk, art: p.art ? JSON.parse(p.art) : null })),
   };
   cached = { at: Date.now(), data };
   return data;
@@ -268,7 +272,7 @@ const resting = ({ open_from: from, open_to: to }) => {
 };
 const closedNow = (shop) => (shop.closed ? { closed: true, closed_note: shop.closed_note } : resting(shop) ? { closed: true, closed_note: `Opens at ${clockWords(shop.open_from)}.` } : { closed: false, closed_note: "" });
 const pointsOf = (shop) => (shop.points ? shop.points.split("\n") : []); // one on each line
-const forShoppers = (d) => ({ ...d, shop: { ...d.shop, ...closedNow(d.shop), best: JSON.parse(d.shop.best), together: JSON.parse(d.shop.together), points: pointsOf(d.shop), best_day: undefined, upi: undefined, fee: +d.shop.fee, editMinutes: d.shop.edit_on ? +d.shop.edit_minutes : 0 }, products: d.products.map(({ checked, stock, ...p }) => ({ ...p, stock: stock === null || stock > 5 ? "in" : stock > 0 ? "low" : "out", max: stock === null ? 50 : Math.min(stock, 50) })),
+const forShoppers = (d) => ({ ...d, shop: { ...d.shop, ...closedNow(d.shop), best: JSON.parse(d.shop.best), together: JSON.parse(d.shop.together), points: pointsOf(d.shop), best_day: undefined, upi: undefined, fee: +d.shop.fee, fee_milk: undefined, feeMilk: Math.min(+d.shop.fee, +d.shop.fee_milk), editMinutes: d.shop.edit_on ? +d.shop.edit_minutes : 0 }, products: d.products.map(({ checked, stock, ...p }) => ({ ...p, stock: stock === null || stock > 5 ? "in" : stock > 0 ? "low" : "out", max: stock === null ? 50 : Math.min(stock, 50) })),
   pricesChecked: d.products.every((p) => p.checked) });
 
 // Seconds left in which the customer may still change this order. Confirmed money ends it at once.
@@ -334,7 +338,7 @@ async function readOrder(env, u, body, held = new Map(), no = 0, was = 0) {
   if (!items.length && !note) throw new Fail(400, "Your cart is empty.");
   const left = (p) => p.stock + (held.get(p.id) || 0), short = products.filter((p) => p.stock !== null && want.get(p.id) > left(p));
   if (short.length) throw new Fail(409, `Not enough left: ${short.map((p) => `${p.name} (${left(p)})`).join(", ")}.`);
-  const fee = address && items.length ? +shop.fee : 0; // nothing is charged when the customer collects it
+  const fee = address && items.length ? feeFor(shop, items, products) : 0; // nothing is charged when the customer collects it
   const total = Math.round((items.reduce((s, i) => s + i.price * i.qty, 0) + fee) * 100) / 100;
   // The customer agreed to the total on their screen, so a new price is shown to them first.
   if (typeof body.seen === "number" && body.seen !== total) throw new Fail(409, "Prices have changed. Check the new total, then try again. If this comes back, reload the page.");
@@ -360,13 +364,14 @@ async function takeOut(env, no, id, have, total) {
   if (!next.length) throw new Fail(400, "Nothing else is in this order. Cancel the order instead.");
   const lacks = JSON.parse(o.lacks), was = lacks.find((l) => l.id === id), qty = item.qty - have;
   if (was) was.qty += qty; else lacks.push({ id, name: item.name, size: item.size, qty });
-  const sum = Math.round((next.reduce((s, i) => s + i.price * i.qty, 0) + o.fee) * 100) / 100, json = JSON.stringify(next);
+  const { shop, products } = await catalogue(env.DB), fee = Math.min(o.fee, feeFor(shop, next, products)); // never more than before
+  const sum = Math.round((next.reduce((s, i) => s + i.price * i.qty, 0) + fee) * 100) / 100, json = JSON.stringify(next);
   const [r] = await env.DB.batch([
-    env.DB.prepare(`UPDATE orders SET items = ?1, total = ?2, lacks = ?3 WHERE no = ?4 AND status = 'new' AND items = ?5 AND total = ?6`).bind(json, sum, JSON.stringify(lacks), no, o.items, o.total),
+    env.DB.prepare(`UPDATE orders SET items = ?1, total = ?2, lacks = ?3, fee = ?7 WHERE no = ?4 AND status = 'new' AND items = ?5 AND total = ?6`).bind(json, sum, JSON.stringify(lacks), no, o.items, o.total, fee),
     env.DB.prepare(`UPDATE products SET stock = 0 WHERE id = ?1 AND EXISTS (SELECT 1 FROM orders WHERE no = ?2 AND items = ?3)`).bind(id, no, json),
   ]);
   if (!r.meta.changes) throw new Fail(409, "This order was just changed. Look at it again.");
-  return { items: next, total: sum, lacks };
+  return { items: next, total: sum, fee, lacks };
 }
 
 const routes = {
@@ -580,7 +585,7 @@ const routes = {
     if (!sent.length || sent.length > 12) throw new Fail(400, "A product can have 1 to 12 sizes.");
     const list = sent.map((s) => ({ ...productOf({ ...body, ...s }), id: String(s?.id || ""), counted: s && "stock" in s })), [p] = list;
     await needCategory(db, p.cat);
-    const from = (body.id || body.like) && await db.prepare(`SELECT id, fam, art, pos, front FROM products WHERE id = ?`).bind(String(body.id || body.like)).first();
+    const from = (body.id || body.like) && await db.prepare(`SELECT id, fam, art, pos, front, milk FROM products WHERE id = ?`).bind(String(body.id || body.like)).first();
     if (body.id && !from) throw new Fail(404, "That product no longer exists.");
     const had = body.id ? (await db.prepare(`SELECT id, size FROM products WHERE id = ?1 OR (fam <> '' AND fam = ?2)`).bind(from.id, from.fam).all()).results : [];
     if (list.some((x) => x.id && !had.some((h) => h.id === x.id))) throw new Fail(409, "One of these sizes was deleted meanwhile. Close this and open it again.");
@@ -596,7 +601,8 @@ const routes = {
       ...list.map((x) => (x.id
         // Stock changes only when it was sent, so editing a price can't undo what orders have taken.
         ? db.prepare(`UPDATE products SET cat = ?, name = ?, hi = ?, size = ?, mrp = ?, price = ?, stock = CASE WHEN ? THEN ? ELSE stock END, image = ?, checked = 1, fam = ? WHERE id = ?`).bind(x.cat, x.name, x.hi, x.size, x.mrp, x.price, x.counted ? 1 : 0, x.stock, x.image, fam, x.id)
-        : db.prepare(`INSERT INTO products (id, cat, name, hi, size, mrp, price, stock, image, art, fam, front, checked, pos) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?13, 1, COALESCE(?12, (SELECT COALESCE(MAX(pos), 0) + 1 FROM products)))`).bind(x.key, x.cat, x.name, x.hi, x.size, x.mrp, x.price, x.stock, x.image, from?.art || "", fam, from ? from.pos : null, body.id ? from.front : 0))),
+        : db.prepare(`INSERT INTO products (id, cat, name, hi, size, mrp, price, stock, image, art, fam, front, milk, checked, pos) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?13, ?14, 1, COALESCE(?12, (SELECT COALESCE(MAX(pos), 0) + 1 FROM products)))`).bind(x.key, x.cat, x.name, x.hi, x.size, x.mrp, x.price, x.stock, x.image, from?.art || "", fam, from ? from.pos : null, body.id ? from.front : 0, from ? from.milk : null))),
+      ...("milk" in body ? [db.prepare(`UPDATE products SET milk = ?1 WHERE id IN (SELECT value FROM json_each(?2))`).bind(body.milk ? 1 : 0, JSON.stringify([...list.map((x) => x.key), ...others.map((o) => o.id)]))] : []),
     ]);
     return reply({ id: p.key });
   },
@@ -661,10 +667,10 @@ const routes = {
     const v = { upi, address: text(body.address, 300, "Address"), hours: text(body.hours, 120, "Hours"), phone: text(body.phone, 30, "Phone"), whatsapp, open_from: timeOf(body.open_from), open_to: timeOf(body.open_to) };
     if (!v.open_from !== !v.open_to) throw new Fail(400, "Fill both order times, or leave both empty.");
     if (v.open_from && v.open_from === v.open_to) throw new Fail(400, "The two order times can't be the same.");
-    if (body.fee !== undefined) {
-      const fee = Number(body.fee);
+    for (const k of ["fee", "fee_milk"]) if (body[k] !== undefined) {
+      const fee = body[k] === "" ? NaN : Number(body[k]);
       if (!(fee >= 0 && fee <= 1000)) throw new Fail(400, "Type the delivery charge in rupees, from 0 to 1000.");
-      v.fee = String(Math.round(fee * 100) / 100);
+      v[k] = String(Math.round(fee * 100) / 100);
     }
     if (body.points !== undefined) {
       const list = [...new Set(text(body.points, 1200, "Delivery points").split("\n").map((x) => text(x, 60, "A delivery point")).filter(Boolean))];

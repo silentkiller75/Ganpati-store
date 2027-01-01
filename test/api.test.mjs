@@ -286,6 +286,38 @@ try {
     assert.deepEqual(await seen(), []);
     for (const x of [id, other.id]) await admin.go("DELETE", `/api/admin/products/${x}?all=1`);
   });
+  await test("one milk packet alone is delivered for ₹1, anything more for the normal charge", async () => {
+    const all = (await admin.go("GET", "/api/admin/all")).products, milk = all.find((p) => p.milk), other = P[9], m = new Browser();
+    assert.deepEqual(all.filter((p) => p.milk).map((p) => p.name), ["Amul Taaza Toned Milk"]); // not Dairy Milk, curd or butter
+    const { shop, products } = await guest.go("GET", "/api/shop");
+    assert.deepEqual([shop.feeMilk, shop.fee_milk, products.filter((p) => p.milk).length], [1, undefined, 1]);
+    await m.go("POST", "/api/signup", { name: "Meena", phone: "9000000013", pin: "482615" });
+    const go = async (items, x) => (await m.go("POST", "/api/orders", { items, deliver: true, address: "12 Temple Road, Pune", ...x })).order, one = { id: milk.id, qty: 1 };
+    const first = await go([one]);
+    assert.deepEqual([first.fee, first.total], [1, milk.price + 1]);
+    await admin.go("PUT", "/api/admin/orders/" + first.no, { verified: true });
+    assert.equal((await go([{ ...one, qty: 2 }])).fee, 4);
+    assert.equal((await go([one], { deliver: false })).fee, 0);
+    assert.equal((await go([{ id: other.id, qty: 1 }])).fee, 4);
+    // The other thing wasn't there, so only the milk packet is delivered.
+    const both = await go([one, { id: other.id, qty: 1 }]);
+    assert.equal(both.fee, 4);
+    const left = await admin.go("PUT", "/api/admin/orders/" + both.no, { lack: other.id, have: 0, total: both.total });
+    assert.deepEqual([left.status, left.fee, left.total], [200, 1, milk.price + 1]);
+    assert.equal((await m.go("GET", "/api/orders")).orders.find((o) => o.no === both.no).fee, 1);
+    // The owner decides the charge and what counts as milk. Saving a product without touching the tick keeps it.
+    for (const fee_milk of ["", "x", -1]) assert.equal((await admin.go("PUT", "/api/admin/shop", { fee_milk })).status, 400);
+    await admin.go("PUT", "/api/admin/shop", { fee_milk: 2 });
+    const full = ({ id, name, hi, cat, image, size, mrp, price }, x) => ({ id, name, hi, cat, image, sizes: [{ id, size, mrp, price }], ...x });
+    await admin.go("POST", "/api/admin/products", full(milk));
+    assert.equal((await go([one])).fee, 2);
+    await admin.go("POST", "/api/admin/products", full(milk, { milk: false }));
+    await admin.go("POST", "/api/admin/products", full(milk));
+    assert.equal((await go([one])).fee, 4);
+    await admin.go("POST", "/api/admin/products", full(milk, { milk: true }));
+    await admin.go("PUT", "/api/admin/shop", { fee_milk: 1 });
+    await admin.go("POST", "/api/admin/bulk", { ids: [other.id], action: "in" });
+  });
   await test("delivery charge: ₹4 on orders we deliver, none when collected, owner can change it", async () => {
     const p = P[5], items = [{ id: p.id, qty: 2 }], f = new Browser(), go = (x) => f.go("POST", "/api/orders", { items, address: "12 Temple Road, Pune", ...x });
     await f.go("POST", "/api/signup", { name: "Farah", phone: "9000000003", pin: "482615" });
@@ -567,7 +599,7 @@ try {
     }
     const all = (await admin.go("GET", "/api/admin/orders")).orders.filter((o) => o.phone === "9123456780").map((o) => o.no);
     assert.deepEqual(seen, all);
-    assert.equal((await admin.go("GET", "/api/admin/customers?skip=1")).customers.length, 6);
+    assert.equal((await admin.go("GET", "/api/admin/customers?skip=1")).customers.length, 7);
   });
   await test("log out works, and nobody can delete an account", async () => {
     const old = { ...a.jar };
