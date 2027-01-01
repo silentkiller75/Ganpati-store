@@ -31,7 +31,8 @@ const oneEach = (list) => {
 };
 const inCat = (id) => DB.products.filter((p) => p.cat === id);
 
-// cart: product id -> quantity. wanted: out-of-stock products the customer asked for.
+// cart: product id -> quantity. wanted: products that were out of stock when the customer wanted them. The server keeps
+// them for a logged-in customer; before that, this phone does.
 // deliver and address are how this customer wants the order.
 let cart = new Map(), wanted = new Set(), note = "", deliver = true, address = "";
 try {
@@ -39,21 +40,20 @@ try {
   cart = new Map(s.cart || []); wanted = new Set(s.wanted || []); note = s.note || ""; deliver = s.deliver !== false; address = s.address || ""; editing = s.editing || null; who = s.who || "";
   if (s.sent?.at > Date.now() - 3600000) sent = s.sent;
 } catch {}
-const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ cart: [...cart], wanted: [...wanted], note, deliver, address, editing, sent, who })); } catch {} };
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify({ cart: [...cart], wanted: user ? [] : [...wanted], note, deliver, address, editing, sent, who })); } catch {} };
 // editing: the order being changed. The cart shows it meanwhile, and was keeps the customer's own cart.
 function stopEdit() {
   const s = editing.was;
-  editing = null; cart = new Map(s.cart); wanted = new Set(s.wanted); note = s.note; deliver = s.deliver; address = s.address;
+  editing = null; cart = new Map(s.cart); note = s.note; deliver = s.deliver; address = s.address;
   save();
 }
-const emptyCart = () => { cart.clear(); wanted.clear(); note = ""; save(); };
+const emptyCart = () => { cart.clear(); note = ""; save(); };
 // Drops products that are gone, and lowers quantities to what is left.
 function tidyCart() {
   for (const [id, q] of cart) {
     const max = byId.get(id)?.max || 0;
     if (!max) cart.delete(id); else if (q > max) cart.set(id, max);
   }
-  for (const id of wanted) if (byId.get(id)?.stock !== "out") wanted.delete(id);
   save();
 }
 async function loadShop() {
@@ -92,7 +92,7 @@ const saved = () => [...cart].reduce((sum, [id, q]) => sum + (byId.get(id).mrp -
 // ---- store ----
 const control = (p) => {
   const n = esc(p.name), q = cart.get(p.id);
-  if (p.stock === "out") return `<button type="button" class="want" data-act="want" data-p="${p.id}" aria-pressed="${wanted.has(p.id)}" aria-label="I want ${n}">${wanted.has(p.id) ? "Asked for" : "I want this"}</button>`;
+  if (p.stock === "out") return `<button type="button" class="want" data-act="want" data-p="${p.id}" aria-pressed="${wanted.has(p.id)}" aria-label="Tell me when ${n} is back">${wanted.has(p.id) ? "Will tell you" : "Tell me"}</button>`;
   if (!q) return `<button type="button" class="add" data-act="add" data-p="${p.id}" aria-label="Add ${n}">Add</button>`;
   return `<div class="step"><button type="button" data-act="less" data-p="${p.id}" aria-label="One less ${n}">−</button><b>${q}</b><button type="button" data-act="add" data-p="${p.id}" aria-label="One more ${n}" ${q >= p.max ? "disabled" : ""}>+</button></div>`;
 };
@@ -106,7 +106,7 @@ const percent = (p) => Math.floor(((p.mrp - p.price) * 100) / p.mrp + 1e-6);
 const offer = (p) => (percent(p) >= 15 || (percent(p) >= 5 && percent(p) >= p.mrp - p.price) ? `${percent(p)}% off` : `${rupees(p.mrp - p.price)} off`);
 const byOffer = (a, b) => percent(b) - percent(a) || b.mrp - b.price - (a.mrp - a.price);
 const card = (p) => `<li class="card${p.stock === "out" ? " out" : ""}" data-fam="${p.fam}" data-card="p-${p.id}" style="--tint:${tint(p)}"><div class="shelf"><div class="pic">${productArt(p)}</div>${p.mrp > p.price ? `<span class="off${percent(p) >= 15 ? " big" : ""}">${offer(p)}</span>` : ""}<div class="ctl" data-ctl="${p.id}">${control(p)}</div></div>
-    <p class="price">${price(p)}</p>${offer(p).endsWith("% off") ? `<p class="save">Save ${rupees(p.mrp - p.price)}</p>` : ""}<h3><button type="button" data-act="open" data-p="${p.id}">${esc(p.name)}</button></h3><p class="hi" lang="hi">${esc(p.hi)}</p>${sizes(p)}${p.stock === "in" ? "" : `<p class="low">${STOCK[p.stock][1]}</p>`}</li>`;
+    <p class="price">${price(p)}</p>${offer(p).endsWith("% off") ? `<p class="save">Save ${rupees(p.mrp - p.price)}</p>` : ""}<h3><button type="button" data-act="open" data-p="${p.id}">${esc(p.name)}</button></h3><p class="hi" lang="hi">${esc(p.hi)}</p>${sizes(p)}${p.stock === "in" ? (wanted.has(p.id) ? `<p class="ok">Back in stock</p>` : "") : `<p class="low">${STOCK[p.stock][1]}</p>`}</li>`;
 const grid = (list) => `<ul class="cards">${list.map(card).join("")}</ul>`;
 // Sorting and filters above a list of products. They start fresh on every page.
 let sift = { sort: "", offer: false, stock: false }, listed = [];
@@ -172,6 +172,10 @@ const taste = () => {
 };
 const myOffers = () => { const t = taste(), n = new Map(); if (!t) return onOffer(); const all = onOffer(); for (const p of all) n.set(p, percent(p) * (0.4 + t(p)) * tired(p)); return all.sort((a, b) => n.get(b) - n.get(a)); };
 // The last thing put in the cart counts most.
+// Back in stock: what this customer wanted while it was finished, and hasn't bought since.
+const backAgain = () => known([...wanted]).filter((p) => !cart.has(p.id));
+const backShelf = () => shelf("Back in stock for you", backAgain(), `<button type="button" data-act="unwait">Clear</button>`);
+const withCart = (count) => { const back = backAgain().slice(0, 3), ids = new Set(back.map(one)); return [...back, ...goesWith(inCart(), count).filter((p) => !ids.has(one(p)))].slice(0, count); };
 const inCart = () => [...cart.keys()].map((id, i) => [byId.get(id), 1 + i / cart.size]);
 const few = (title, list) => { if (list.length < 3) return ""; suggested(list); return shelf(title, list); };
 // For a list of products, such as a category or what a search found: what goes with the main kinds in it.
@@ -190,7 +194,7 @@ const feed = (shown = []) => { // shown: what the page has already
   const shelves = DB.categories.map((c) => inCat(c.id).filter((p) => p.stock !== "out")).filter((l) => l.length), day = Math.floor(Date.now() / DAY), mixed = [];
   for (let i = 0; shelves.some((l) => i < l.length); i++) shelves.forEach((_, j) => { const l = shelves[(j + day) % shelves.length]; if (i < l.length) mixed.push(l[(i + day) % l.length]); });
   const t = taste(), own = new Set(habits().map((h) => one(byId.get(h.id)))), liked = t ? DB.products.filter((p) => p.stock !== "out" && !own.has(one(p))).map((p) => [p, t(p) * tired(p)]).filter((x) => x[1] > 0.3).sort((a, b) => b[1] - a[1]).map((x) => x[0]) : [];
-  const lists = [likely, again, likely, liked, good, mixed], at = new Map(), all = [];
+  const lists = [backAgain(), likely, again, likely, liked, good, mixed], at = new Map(), all = [];
   for (let round = 0; round < DB.products.length; round++) for (const l of lists) { const i = at.get(l) || 0; if (l[i]) { all.push(l[i]); at.set(l, i + 1); } }
   const taken = new Set([...shown, ...[...cart.keys()].map((id) => byId.get(id))].map((p) => p.fam || p.id));
   feeding = oneEach(all).filter((p) => !taken.has(p.fam || p.id));
@@ -219,10 +223,10 @@ const hero = () => {
   return `<section class="hero"${w ? ` data-day="${w.id}"` : ""}>${w ? WISHES.around(w) : ""}<div><h1>${words}</h1>${w ? `<p class="wish-hi" lang="hi">${w.hi}</p>` : ""}<p>${w && banner ? `<b>${esc(banner)}</b>${small ? `<br>${esc(small)}` : ""}` : banner && small ? esc(small) : `${banner || w || offers.length ? "" : "Groceries, snacks and everyday needs. "}${line}`}</p>${button}</div>
     <div class="hero-pic">${photos.length > (top.length ? 0 : 2) || !drawn.length ? `<div class="fan">${photos.map(productArt).join("")}</div>` : categoryArt({}, drawn)}</div></section>${garland(w)}`;
 };
-const home = () => `${hero()}${notices("store")}${usualBox()}${shelf("Buy again", usual())}${shelf("Best sellers", known(DB.shop.best).length > 3 ? known(DB.shop.best) : [])}
+const home = () => `${hero()}${notices("store")}${backShelf()}${usualBox()}${shelf("Buy again", usual())}${shelf("Best sellers", known(DB.shop.best).length > 3 ? known(DB.shop.best) : [])}
   <h2>Shop by category</h2><ul class="cats">${DB.categories.filter((c) => inCat(c.id).length).map((c) =>
   `<li><a href="#${c.id}"><span class="tile" style="--tint:${esc(c.tint)}">${categoryArt(c, oneEach(inCat(c.id)))}</span>${esc(c.name)}</a></li>`).join("")}</ul>
-  ${onOffer().length ? `<div class="deals row">${shelf("Offers", myOffers(), `<a href="#offers">See all</a>`)}</div>` : ""}${feed()}${installPanel()}`;
+  ${onOffer().length ? `<div class="deals row">${shelf("Offers", myOffers(), `<a href="#offers">See all</a>`)}</div>` : ""}${feed(backAgain())}${installPanel()}`;
 // Every category page has the others one tap away.
 const rail = (id) => `<nav class="rail" aria-label="Categories"><a href="#store">All</a>${onOffer().length ? `<a href="#offers" ${id === "offers" ? `aria-current="page"` : ""}>Offers</a>` : ""}${DB.categories.filter((c) => inCat(c.id).length).map((c) => `<a href="#${c.id}" ${c.id === id ? `aria-current="page"` : ""}>${esc(c.name)}</a>`).join("")}</nav>`;
 const category = (c) => `${rail(c.id)}<h1>${esc(c.name)}</h1>${products(inCat(c.id))}${pairsWell(inCat(c.id))}`;
@@ -316,7 +320,7 @@ const productSheet = (p) => {
     ${few("Goes well with this", goesWith([[p, 1]], 10))}${shelf("More like this", alike(p), c ? `<a href="#${c.id}">All ${esc(c.name)}</a>` : "")}</div>
     <div class="s-foot"><div class="ctl" data-ctl="${p.id}">${control(p)}</div><a class="go plain" href="#cart" id="s-cart"></a></div>`;
 };
-const cartSheet = () => `<div class="s-main"><h2>Your cart</h2><ul class="lines">${lines()}</ul>${few("You may also like", goesWith(inCart(), 10))}</div>
+const cartSheet = () => `<div class="s-main"><h2>Your cart</h2><ul class="lines">${lines()}</ul>${few("You may also like", withCart(10))}</div>
   <div class="s-foot stack"><p class="total"><span>Items</span><b>${rupees(total())}</b></p>${saved() > 0 ? `<p class="ok">You save ${rupees(saved())}</p>` : ""}<a class="go" href="#cart">Go to checkout</a></div>`;
 function drawSheet() {
   const p = byId.get(showing.id), at = sheet.querySelector(".s-main")?.scrollTop || 0;
@@ -382,7 +386,6 @@ const fee = () => (deliver && cart.size ? toDeliver() : 0); // added to the cart
 const PAY = { cod: "Cash on delivery", upi: "UPI in advance", khata: "Udhaar" };
 const payName = (o) => (o.pay === "cod" && !forDelivery(o) ? "Cash at the shop" : PAY[o.pay]) + (o.pay === "upi" ? (o.paid || o.status === "done" ? ", paid" : ", not confirmed yet") : "");
 const howLines = (o) => `<dl class="how">${o.address === null ? "" : `<div><dt>${o.address ? "Deliver to" : "Collect"}</dt><dd>${o.address ? esc(o.address) : "From the shop"}</dd></div>`}<div><dt>Payment</dt><dd>${payName(o)}</dd></div></dl>`;
-const fullNote = () => [wanted.size ? "Please get when in stock: " + [...wanted].map((id) => byId.get(id)).map((p) => (p.fam ? `${p.name} ${p.size}` : p.name)).join(", ") : "", note.trim()].filter(Boolean).join(". ").slice(0, 500);
 // Written for the shop to read at a glance: *...* is bold in WhatsApp, and an empty line separates the parts.
 const waLink = (o) => {
   const parts = [
@@ -401,6 +404,16 @@ const waLink = (o) => {
 const openChat = (link) => { if (window.top === window) location.href = link; else window.open(link, "_blank", "noopener"); };
 const pickChat = () => (DB.shop.whatsapp ? "" : " WhatsApp will ask you to pick the shop's chat.");
 const radio = (name, value, now, label, hint) => `<label class="pick"><input type="radio" name="${name}" value="${value}" ${value === now ? "checked" : ""}><span>${label}${hint ? `<small>${hint}</small>` : ""}</span></label>`;
+// When an order placed at that moment arrives, in Indian time whatever the phone is set to. "" = the owner gave no time.
+const oclock = (t) => `${+t.slice(0, 2) % 12 || 12}${t.endsWith(":00") ? "" : t.slice(2)}\u00a0${t < "12" ? "am" : "pm"}`;
+const arrives = (at = Date.now()) => {
+  const { deliver_at: then, order_by: last } = DB.shop;
+  return then && { today: new Date(at + 19800000).toISOString().slice(11, 16) < (last || then), last: oclock(last || then), then: oclock(then) };
+};
+const arriving = () => {
+  const a = !editing && !DB.shop.closed && arrives();
+  return a ? `<p class="eta">${a.today ? `Order by ${a.last} to get it <b>today around ${a.then}</b>` : `Order now to get it <b>tomorrow around ${a.then}</b>`}</p>` : "";
+};
 // Where to deliver. If the shop has a list of delivery points, one tap is enough; anyone else types an address.
 let elsewhere = false;
 const whereTo = () => {
@@ -409,20 +422,20 @@ const whereTo = () => {
   ${now === "?other" ? `<label for="address">Delivery address</label><textarea id="address" rows="3" maxlength="300" autocomplete="street-address" placeholder="House, street, area, landmark">${esc(address)}</textarea>` : ""}`;
 };
 const checkout = () => `<fieldset><legend>How do you want it?</legend>${radio("deliver", "yes", deliver ? "yes" : "no", "Deliver it", toDeliver() ? `${rupees(toDeliver())} delivery charge${oneMilk() && DB.shop.feeMilk < DB.shop.fee ? " for one milk packet" : ""}` : "")}${radio("deliver", "no", deliver ? "yes" : "no", "I'll collect it")}</fieldset>
-  ${deliver ? whereTo() : ""}
+  ${deliver ? arriving() + whereTo() : ""}
   <p class="fee paying"><span>Payment</span><b>${payName({ pay: "cod", address: deliver ? "x" : "" })}</b></p>`;
-const lines = () => [...cart.keys(), ...wanted].map((id) => {
+const lines = () => [...cart.keys()].map((id) => {
   const p = byId.get(id), q = cart.get(id);
-  return `<li data-card="c-${id}"><div class="thumb">${productArt(p)}</div><div class="what"><h3>${esc(p.name)}</h3><p>${esc(p.size)}${p.size ? ", " : ""}${q ? rupees(p.price) + " each" : "out of stock"}</p></div>
-      <div class="ctl">${control(p)}</div><b class="sum">${q ? rupees(p.price * q) : ""}</b></li>`;
+  return `<li data-card="c-${id}"><div class="thumb">${productArt(p)}</div><div class="what"><h3>${esc(p.name)}</h3><p>${esc(p.size)}${p.size ? ", " : ""}${rupees(p.price)} each</p></div>
+      <div class="ctl">${control(p)}</div><b class="sum">${rupees(p.price * q)}</b></li>`;
 }).join("");
 const cartPage = () => {
   const news = cartNews ? `<p class="notice" role="status">${esc(cartNews)}</p>` : "";
   cartNews = "";
   const title = editing ? `Change order ${editing.no}` : "Your cart", keep = `<p class="links"><button type="button" data-act="keep">Keep the order as it was</button></p>`;
   if (editing && !cart.size) return `<h1>${title}</h1>${news}<div class="empty"><p>An order needs at least one item. To cancel it, message the shop.</p><a class="go" href="#store">Browse the store</a>${keep}</div>`;
-  if (!cart.size && !wanted.size) return `<h1>Your cart</h1>${news}<div class="empty"><p>Your cart is empty.</p><a class="go" href="#store">Browse the store</a></div>`;
-  return `<h1>${title}</h1>${news}<div class="cart"><div><ul class="lines">${lines()}</ul>${few("You may also like", goesWith(inCart(), 12))}</div>
+  if (!cart.size) return `<h1>Your cart</h1>${news}<div class="empty"><p>Your cart is empty.</p><a class="go" href="#store">Browse the store</a></div>`;
+  return `<h1>${title}</h1>${news}<div class="cart"><div><ul class="lines">${lines()}</ul>${few("You may also like", withCart(12))}</div>
   <aside class="bill">${fee() ? `<p class="fee"><span>Items</span><span>${rupees(total())}</span></p>` : ""}${feeLine(fee())}<p class="total"><span>Total</span><b>${rupees(total() + fee())}</b></p>${DB.pricesChecked ? "" : `<p class="hint" id="sample">Prices are being updated. The shop will confirm your total.</p>`}${saved() > 0 ? `<p class="ok">You save ${rupees(saved())}</p>` : ""}
     ${checkout()}
     <label for="note">Anything else?</label><textarea id="note" rows="3" maxlength="300" placeholder="A brand, a size, something not listed">${esc(note)}</textarea>
@@ -440,7 +453,7 @@ const orderCard = (o) => `<li class="order"><div class="order-top"><h2>Order ${o
   <ul>${o.items.map((i) => `<li><span>${esc(i.name)} <span class="size">${esc(i.size)} × ${i.qty}</span></span><b>${rupees(i.price * i.qty)}</b></li>`).join("")}</ul>
   ${o.lacks.length ? `<p class="notice"><b>Not available:</b> ${lackList(o)}. ${o.status === "new" ? "It is taken off your total." : ""}</p>` : ""}${o.note ? `<p class="size">${esc(o.note)}</p>` : ""}${feeLine(o.fee)}<p class="total"><span>Total</span><b>${rupees(o.total)}</b></p>${howLines(o)}
   <p class="links">${o.items.length ? `<button type="button" data-act="again" data-no="${o.no}">Order again</button>` : ""}${o.status === "cancelled" ? "" : `${o.status === "new" && !user.verified ? `<a href="${waLink(o)}" target="_blank" rel="noopener">Send on WhatsApp</a>` : ""}${Date.now() < o.until ? `<button type="button" data-act="edit" data-no="${o.no}">Change order (until ${clock(o.until)})</button>` : ""}${o.pay === "upi" && !o.paid && o.status === "new" && upi ? `<button type="button" data-act="payNow" data-no="${o.no}">Pay by UPI</button>` : ""}`}</p></li>`;
-const placedPage = (o) => `<div class="done"><h1>Order ${o.no} is ${o.edited ? "changed" : "saved"}</h1><p>${o.edited ? "Press send in WhatsApp, so the shop gets the new list." : "Press send in WhatsApp, so the shop starts on it."}${user && !user.verified ? ` <b>Send it from ${user.phone}.</b> The shop packs your order only after it arrives from this number.` : ""}${pickChat()}</p>
+const placedPage = (o) => `<div class="done"><h1>Order ${o.no} is ${o.edited ? "changed" : "saved"}</h1><p>${o.edited ? "Press send in WhatsApp, so the shop gets the new list." : "Press send in WhatsApp, so the shop starts on it."}${user && !user.verified ? ` <b>Send it from ${user.phone}.</b> The shop packs your order only after it arrives from this number.` : ""}${pickChat()}</p>${forDelivery(o) && arrives() ? `<p class="eta">We bring it <b>${arrives(o.created * 1000).today ? "today" : "tomorrow"} around ${arrives().then}</b></p>` : ""}
   <a class="go" href="${waLink(o)}" target="_blank" rel="noopener">Open WhatsApp</a></div>`;
 // The QR code is made on this device. Nothing here can see whether the money arrived: the shop checks its UPI app.
 async function showPay(o, what = "Order " + o.no) {
@@ -466,7 +479,7 @@ async function ordersPage() {
 // ---- account ----
 let mode = "signup";
 const needLogin = (next) => { afterLogin = next; return loginPage(); };
-const privacy = `<details class="privacy"><summary>What the shop keeps about you</summary><p>Your name, mobile number, delivery address and orders. The shop uses them to deliver your orders and keep its accounts, and to suggest things you may like. What is often bought together is shown to everyone, without names. The products you open, and the suggestions you pass by, are remembered on this phone only. The shop also sees whether you have the app. Other customers can't see them. Your PIN is stored scrambled, so the shop can't read it. To correct something, or to ask about your details, message the shop.</p></details>`;
+const privacy = `<details class="privacy"><summary>What the shop keeps about you</summary><p>Your name, mobile number, delivery address and orders. The shop uses them to deliver your orders and keep its accounts, and to suggest things you may like. What is often bought together is shown to everyone, without names. The shop also keeps which finished products you wanted. The products you open, and the suggestions you pass by, are remembered on this phone only. The shop also sees whether you have the app. Other customers can't see them. Your PIN is stored scrambled, so the shop can't read it. To correct something, or to ask about your details, message the shop.</p></details>`;
 const loginPage = () => `<form class="panel" id="login"><h1>${mode === "signup" ? "Create your account" : "Log in"}</h1>
   <div class="tabs"><button type="button" data-act="mode" data-mode="signup" aria-pressed="${mode === "signup"}">I'm new</button><button type="button" data-act="mode" data-mode="login" aria-pressed="${mode === "login"}">I have an account</button></div>
   ${mode === "signup" ? `<label for="f-name">Name</label><input id="f-name" name="name" autocomplete="name" maxlength="60" required>` : ""}
@@ -604,13 +617,20 @@ const actions = {
     save(); badge(); await render(); $("view").focus({ preventScroll: true });
     $("live").textContent = `${things(list.length)} added to your cart`;
   },
+  async unwait() {
+    const drop = backAgain().map((p) => p.id);
+    for (const id of drop) wanted.delete(id);
+    save();
+    if (user) api("PUT", "/waits", { drop }).catch(() => {});
+    await render(); $("view").focus({ preventScroll: true });
+  },
   login: () => { afterLogin = "cart"; goTo("account"); },
   mode: (b) => { mode = b.dataset.mode; const phone = $("f-phone").value; $("view").innerHTML = notices() + loginPage(); $("f-phone").value = phone; $("view").querySelector(`[data-mode=${mode}]`).focus(); },
   clear: (b) => { if (sure(b, "Tap again to empty")) { emptyCart(); render(); $("view").focus(); } },
   async place(b) {
     b.disabled = true;
     try {
-      const body = { items: [...cart].map(([id, qty]) => ({ id, qty })), note: fullNote(), deliver, address };
+      const body = { items: [...cart].map(([id, qty]) => ({ id, qty })), note: note.trim(), deliver, address };
       // The same cart keeps the same key until it is saved, so trying again can never order twice.
       const same = JSON.stringify(body);
       if (sent?.same !== same || sent.at < Date.now() - 3600000) sent = { same, key: crypto.randomUUID(), at: Date.now() };
@@ -622,7 +642,7 @@ const actions = {
       if (editing) stopEdit(); else emptyCart();
       badge();
       loadShop().catch(() => {});
-      api("GET", "/me").then((r) => { user = r.user || user; }).catch(() => {}); // "Buy again" now knows this order too
+      api("GET", "/me").then((r) => { if (r.user) { user = r.user; wanted = new Set(user.waits); } }).catch(() => {}); // "Buy again" now knows this order too
       goTo("orders");
       // Show the saved order first, so it is there, with its own WhatsApp button, when they come back.
       for (let i = 0; i < 15 && !document.querySelector(".done"); i++) await new Promise((ok) => setTimeout(ok, 100));
@@ -638,8 +658,8 @@ const actions = {
   async edit(b) {
     const o = orders.find((x) => x.no === +b.dataset.no);
     if (editing) stopEdit();
-    editing = { no: o.no, held: o.items.map((i) => [i.id, i.qty]), was: { cart: [...cart], wanted: [...wanted], note, deliver, address } };
-    cart = new Map(editing.held); wanted = new Set(); note = o.note; deliver = forDelivery(o); address = o.address || address;
+    editing = { no: o.no, held: o.items.map((i) => [i.id, i.qty]), was: { cart: [...cart], note, deliver, address } };
+    cart = new Map(editing.held); note = o.note; deliver = forDelivery(o); address = o.address || address;
     save();
     await loadShop();
     goTo("cart");
@@ -674,12 +694,19 @@ const actions = {
   async install() { const p = installer; installer = null; await p.prompt(); render(); },
   async logout() { await api("POST", "/logout", {}); signedOut(); },
 };
-function signedOut() { user = null; elsewhere = false; editing = null; justPlaced = null; sent = null; who = ""; mode = "login"; deliver = true; address = ""; upi = ""; orders = []; emptyCart(); keepFinds([]); keepSeen([]); keepPassed(noneYet()); showUser(); goTo("store"); }
+function signedOut() { user = null; elsewhere = false; editing = null; justPlaced = null; sent = null; who = ""; mode = "login"; deliver = true; address = ""; upi = ""; orders = []; emptyCart(); wanted.clear(); keepFinds([]); keepSeen([]); keepPassed(noneYet()); showUser(); goTo("store"); }
 const markApp = () => { if (installed() && user && !user.app) api("POST", "/app", {}).then(() => { if (user) user.app = true; }).catch(() => {}); };
 // On a shared phone, the next person must not get the last person's address, note or half-changed order.
+// What was wanted on this phone before logging in joins what the server knows.
+async function keepWaits() {
+  if (!user) return;
+  const add = [...wanted];
+  wanted = new Set([...(user.waits || []), ...add]);
+  if (add.length) await api("PUT", "/waits", { add }).catch(() => {});
+}
 const useAddress = () => {
   if (!user) return;
-  if (who && who !== user.phone) { if (editing) stopEdit(); address = note = ""; sent = null; keepFinds([]); keepSeen([]); keepPassed(noneYet()); }
+  if (who && who !== user.phone) { if (editing) stopEdit(); address = note = ""; sent = null; wanted.clear(); keepFinds([]); keepSeen([]); keepPassed(noneYet()); }
   who = user.phone; address ||= user.address;
   save();
 };
@@ -696,7 +723,12 @@ const press = async (e) => {
     pickSize(p);
     return same()[i]?.focus({ preventScroll: true });
   }
-  if (act === "want") wanted.has(id) ? wanted.delete(id) : wanted.add(id);
+  if (act === "want") {
+    const on = !wanted.has(id);
+    on ? wanted.add(id) : wanted.delete(id);
+    (sheet.open ? sheet.querySelector("[role=status]") : $("live")).textContent = on ? `${p.name} will be at the top of the store when it's back` : `Not waiting for ${p.name} any more`;
+    if (user) api("PUT", "/waits", { [on ? "add" : "drop"]: [id] }).catch(() => {});
+  }
   else {
     const q = Math.min(p.max, (cart.get(id) || 0) + (act === "add" ? 1 : -1));
     q > 0 ? cart.set(id, q) : cart.delete(id);
@@ -707,7 +739,7 @@ const press = async (e) => {
   for (const slot of document.querySelectorAll("[data-ctl]")) if (slot.dataset.ctl === id) slot.innerHTML = control(p);
   badge();
   if (act === "add") { chosen(p); fly(from); }
-  if (showing?.cart) cart.size || wanted.size ? drawSheet() : closeSheet();
+  if (showing?.cart) cart.size ? drawSheet() : closeSheet();
   if (location.hash === "#cart") await render();
   // Keep keyboard focus on the same product after its buttons are redrawn.
   const same = [...area.querySelectorAll("[data-ctl] [data-act], .lines [data-act]")].filter((x) => x.dataset.p === id && x.dataset.act !== "open" && !x.disabled);
@@ -747,7 +779,7 @@ $("view").addEventListener("submit", async (e) => {
       problem.textContent = ""; b.textContent = "Saved";
     } else {
       user = (await api("POST", mode === "signup" ? "/signup" : "/login", data)).user;
-      mode = "login"; showUser(); useAddress(); markApp();
+      mode = "login"; showUser(); useAddress(); await keepWaits(); markApp();
       const next = afterLogin || "store";
       afterLogin = "";
       goTo(next);
@@ -789,6 +821,7 @@ if (location.hash !== "#admin") { dress(wish()); $("view").innerHTML = skeleton(
     user = me.user;
     if (user) mode = "login";
     useAddress();
+    await keepWaits();
     showUser();
     markApp();
     await render();

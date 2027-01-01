@@ -60,6 +60,8 @@ const UPGRADES = [
   // "Money received" and "Paid" became one tick. Safe to run again: nothing sets paid any more.
   `UPDATE orders SET status = 'done' WHERE paid = 1 AND status NOT IN ('done', 'cancelled')`,
   `ALTER TABLE products ADD COLUMN milk INTEGER`, // 1 = a milk packet, 0 = not, NULL = its name decides
+  // Who wanted something that wasn't there: they tapped "Tell me when it's back", or the owner took it out of their order.
+  `CREATE TABLE IF NOT EXISTS waits (user_id TEXT NOT NULL, product TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (user_id, product))`,
 ];
 // Counts the changes, so adding one above is enough for every existing database to get it.
 const SCHEMA = "u" + UPGRADES.length;
@@ -174,11 +176,15 @@ async function userOf(req, env) {
 // With what this customer buys most often, from their last 10 orders, so the store can offer it again.
 async function userWithUsual(env, u) {
   // What this customer buys, for their own suggestions only: on how many days, the first and the last of those days, and how many each time.
-  const r = await env.DB.prepare(`SELECT json_extract(i.value,'$.id') AS id, COUNT(DISTINCT day) AS times, MIN(day) AS first, MAX(day) AS last, CAST(ROUND(AVG(json_extract(i.value,'$.qty'))) AS INTEGER) AS qty
+  const [r, w] = await env.DB.batch([env.DB.prepare(`SELECT json_extract(i.value,'$.id') AS id, COUNT(DISTINCT day) AS times, MIN(day) AS first, MAX(day) AS last, CAST(ROUND(AVG(json_extract(i.value,'$.qty'))) AS INTEGER) AS qty
     FROM (SELECT no, (created + ${IST}) / ${DAY} AS day, items FROM orders WHERE user_id = ? AND status <> 'cancelled' ORDER BY no DESC LIMIT 60) o, json_each(o.items) i
-    GROUP BY 1 ORDER BY COUNT(*) DESC, MAX(o.no) DESC LIMIT 40`).bind(u.id).all();
-  return { ...userOut(u), again: r.results.slice(0, 12).map((x) => x.id), habits: r.results.map((x) => [x.id, x.times, x.first, x.last, x.qty]) };
+    GROUP BY 1 ORDER BY COUNT(*) DESC, MAX(o.no) DESC LIMIT 40`).bind(u.id), waitsOf(env.DB, u.id)]);
+  return { ...userOut(u), again: r.results.slice(0, 12).map((x) => x.id), habits: r.results.map((x) => [x.id, x.times, x.first, x.last, x.qty]), waits: w.results.map((x) => x.product) };
 }
+const waitsOf = (db, user) => db.prepare(`SELECT product FROM waits WHERE user_id = ? AND created > ? ORDER BY created DESC LIMIT 60`).bind(user, now() - 90 * DAY);
+// They have it now: what is in the order that was just saved (no, or else their newest one) isn't waited for any more.
+const gotIt = (db, user, json, no = null) => db.prepare(`DELETE FROM waits WHERE user_id = ?1 AND product IN (SELECT json_extract(value,'$.id') FROM json_each(?2))
+  AND (SELECT items FROM orders WHERE no = COALESCE(?3, (SELECT MAX(no) FROM orders WHERE user_id = ?1))) = ?2`).bind(user, json, no);
 const userOut = (u) => ({ name: u.name, phone: u.phone, address: u.address || "", verified: !!u.verified, khataLink: u.khata_link, app: !!u.app });
 async function needUser(req, env) {
   const u = await userOf(req, env);
@@ -233,12 +239,12 @@ let cached = { at: 0 };
 async function catalogue(db, fresh) {
   if (!fresh && Date.now() - cached.at < 10000) return cached.data;
   const [shop, cats, prods] = await db.batch([
-    db.prepare(`SELECT key, value FROM shop WHERE key IN ('address','hours','phone','whatsapp','fee','fee_milk','upi','closed','closed_note','edit_on','edit_minutes','open_from','open_to','banner','banner_note','banner_to','points','best','best_day','together','wishes_off','wishes_dates')`),
+    db.prepare(`SELECT key, value FROM shop WHERE key IN ('address','hours','phone','whatsapp','fee','fee_milk','deliver_at','order_by','upi','closed','closed_note','edit_on','edit_minutes','open_from','open_to','banner','banner_note','banner_to','points','best','best_day','together','wishes_off','wishes_dates')`),
     db.prepare(`SELECT id, name, tint, image FROM categories ORDER BY pos`),
     db.prepare(`SELECT id, cat, name, hi, size, mrp, price, stock, image, art, checked, fam, front, milk FROM products ORDER BY pos, rowid`),
   ]);
   const data = {
-    shop: { address: "", hours: "", phone: "", whatsapp: "", fee: "4", fee_milk: "1", upi: "", closed: "", closed_note: "", edit_on: "1", edit_minutes: "10", open_from: "", open_to: "", banner: "", banner_note: "", banner_to: "", points: "", best: "[]", best_day: "", together: "{}", wishes_off: "", wishes_dates: "", ...Object.fromEntries(shop.results.map((r) => [r.key, r.value])) },
+    shop: { address: "", hours: "", phone: "", whatsapp: "", fee: "4", fee_milk: "1", deliver_at: "19:30", order_by: "18:30", upi: "", closed: "", closed_note: "", edit_on: "1", edit_minutes: "10", open_from: "", open_to: "", banner: "", banner_note: "", banner_to: "", points: "", best: "[]", best_day: "", together: "{}", wishes_off: "", wishes_dates: "", ...Object.fromEntries(shop.results.map((r) => [r.key, r.value])) },
     categories: cats.results,
     products: together(prods.results).map((p) => ({ ...p, milk: p.milk === null ? saysMilk(p) : !!p.milk, art: p.art ? JSON.parse(p.art) : null })),
   };
@@ -369,6 +375,7 @@ async function takeOut(env, no, id, have, total) {
   const [r] = await env.DB.batch([
     env.DB.prepare(`UPDATE orders SET items = ?1, total = ?2, lacks = ?3, fee = ?7 WHERE no = ?4 AND status = 'new' AND items = ?5 AND total = ?6`).bind(json, sum, JSON.stringify(lacks), no, o.items, o.total, fee),
     env.DB.prepare(`UPDATE products SET stock = 0 WHERE id = ?1 AND EXISTS (SELECT 1 FROM orders WHERE no = ?2 AND items = ?3)`).bind(id, no, json),
+    env.DB.prepare(`INSERT OR REPLACE INTO waits (user_id, product, created) SELECT user_id, ?1, ?4 FROM orders WHERE no = ?2 AND items = ?3 AND user_id <> ''`).bind(id, no, json, now()),
   ]);
   if (!r.meta.changes) throw new Fail(409, "This order was just changed. Look at it again.");
   return { items: next, total: sum, fee, lacks };
@@ -415,6 +422,17 @@ const routes = {
     if (!u || !same(hash, u.pin)) throw new Fail(401, "The phone number or PIN is wrong.");
     await env.DB.prepare(`DELETE FROM attempts WHERE key IN (?, ?)`).bind(`login:${phone}:${ip}`, "login:" + phone).run();
     return reply({ user: await userWithUsual(env, u) }, 200, await startSession(env, "user", u.id));
+  },
+  // "Tell me when it's back": { add: [product ids], drop: [product ids] }.
+  "PUT /api/waits": async ({ req, env, body }) => {
+    const u = await needUser(req, env), ids = (v) => JSON.stringify(Array.isArray(v) ? v.slice(0, 60).map(String) : []);
+    await limit(env.DB, "waits:" + u.id, 100, 3600);
+    const res = await env.DB.batch([
+      env.DB.prepare(`DELETE FROM waits WHERE user_id = ?1 AND (created <= ?3 OR product IN (SELECT value FROM json_each(?2)))`).bind(u.id, ids(body.drop), now() - 90 * DAY),
+      env.DB.prepare(`INSERT OR IGNORE INTO waits (user_id, product, created) SELECT ?1, id, ?3 FROM products WHERE id IN (SELECT value FROM json_each(?2)) LIMIT MAX(0, 60 - (SELECT COUNT(*) FROM waits WHERE user_id = ?1))`).bind(u.id, ids(body.add), now()),
+      waitsOf(env.DB, u.id),
+    ]);
+    return reply({ waits: res[2].results.map((x) => x.product) });
   },
   "POST /api/logout": async ({ req, env }) => {
     const token = readCookie(req, "user");
@@ -471,6 +489,7 @@ const routes = {
       env.DB.prepare(`${TAKE} AND ${mayOrder("?3")}`).bind(o.json, u.id, o.total),
       env.DB.prepare(`INSERT INTO orders (user_id, name, phone, items, total, note, created, address, key, fee) SELECT ?2, ?3, ?4, ?1, ?5, ?6, ?7, ?8, ?9, ?10 WHERE ${mayOrder("?5")} RETURNING no`).bind(o.json, u.id, u.name, u.phone, o.total, o.note, created, o.address, key, o.fee),
       env.DB.prepare(`UPDATE users SET address = ?1 WHERE id = ?2 AND ?1 <> ''`).bind(o.address, u.id),
+      gotIt(env.DB, u.id, o.json),
     ]); } catch (e) {
       const twin = await already();
       if (twin) return twin;
@@ -501,6 +520,7 @@ const routes = {
       putBack(env.DB, `AND ${still}`).bind(...same),
       env.DB.prepare(`${TAKE.replaceAll("?1", "?5")} AND EXISTS (SELECT 1 FROM orders o WHERE o.no = ?1 AND ?2 = 'new' AND ${still})`).bind(...same, o.json),
       env.DB.prepare(`UPDATE orders AS o SET items = ?5, total = ?4, note = ?6, address = ?7, edited = ?8, fee = ?9 WHERE no = ?1 AND status = ?2 AND ${still}`).bind(...same, o.json, o.note, o.address, edited, o.fee),
+      gotIt(env.DB, u.id, o.json, no),
     ]);
     if (!res[2].meta.changes) throw new Fail(409, "This order can't be changed any more. Please message the shop.");
     const order = { no, items: o.items, total: o.total, fee: o.fee, note: o.note, status: "new", address: o.address, pay: old.pay, paid: 0, noted: 0, edited, created: old.created, lacks: JSON.parse(old.lacks) };
@@ -527,9 +547,9 @@ const routes = {
     return reply({ ok: true }, 200, { "set-cookie": cookie("admin", "", 0) });
   },
   "GET /api/admin/all": async ({ env }) => {
-    const d = await catalogue(env.DB, true), b = await env.DB.prepare(`SELECT value FROM shop WHERE key = 'backup_at'`).first();
+    const d = await catalogue(env.DB, true), [b, w] = await env.DB.batch([env.DB.prepare(`SELECT value FROM shop WHERE key = 'backup_at'`), env.DB.prepare(`SELECT product, COUNT(*) AS n FROM waits WHERE created > ? GROUP BY product`).bind(now() - 90 * DAY)]);
     const { open_from: from, open_to: to } = d.shop;
-    return reply({ ...d, backupAt: Number(b?.value) || 0, resting: resting(d.shop), times: from && to ? { from: clockWords(from), to: clockWords(to) } : null });
+    return reply({ ...d, backupAt: Number(b.results[0]?.value) || 0, waiting: Object.fromEntries(w.results.map((x) => [x.product, x.n])), resting: resting(d.shop), times: from && to ? { from: clockWords(from), to: clockWords(to) } : null });
   },
   // ---- backup: the admin page collects these pages into one file ----
   "GET /api/admin/backup": async ({ env, url }) => {
@@ -671,6 +691,10 @@ const routes = {
       const fee = body[k] === "" ? NaN : Number(body[k]);
       if (!(fee >= 0 && fee <= 1000)) throw new Fail(400, "Type the delivery charge in rupees, from 0 to 1000.");
       v[k] = String(Math.round(fee * 100) / 100);
+    }
+    if (body.deliver_at !== undefined) {
+      v.deliver_at = timeOf(body.deliver_at); v.order_by = v.deliver_at && timeOf(body.order_by);
+      if (v.order_by > v.deliver_at) throw new Fail(400, "The last order time must be before the delivery time.");
     }
     if (body.points !== undefined) {
       const list = [...new Set(text(body.points, 1200, "Delivery points").split("\n").map((x) => text(x, 60, "A delivery point")).filter(Boolean))];
@@ -893,7 +917,7 @@ const filters = (url) => {
 const SOLD = `SELECT json_extract(i.value,'$.id') AS id, json_extract(i.value,'$.name') AS name, json_extract(i.value,'$.size') AS size, SUM(json_extract(i.value,'$.qty')) AS qty, SUM(json_extract(i.value,'$.qty') * json_extract(i.value,'$.price')) AS sales
   FROM orders o, json_each(o.items) i WHERE o.created >= ?1 AND o.created < ?2 GROUP BY json_extract(i.value,'$.id')`;
 
-const BACKUP = ["shop", "categories", "products", "users", "orders", "ledger"];
+const BACKUP = ["shop", "categories", "products", "users", "orders", "ledger", "waits"];
 
 // ---- order alerts on the owner's devices (Web Push) ----
 // An alert carries no details. The owner's browser then asks this server what is new, using its own admin login.

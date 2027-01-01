@@ -318,6 +318,38 @@ try {
     await admin.go("PUT", "/api/admin/shop", { fee_milk: 1 });
     await admin.go("POST", "/api/admin/bulk", { ids: [other.id], action: "in" });
   });
+  await test("tell me when it's back: each customer's own list, until they order it", async () => {
+    const w = new Browser(), other = new Browser(), [p, q] = [P[12], P[13]], mine = async (x = w) => (await x.go("GET", "/api/me")).user.waits;
+    await w.go("POST", "/api/signup", { name: "Wasim", phone: "9000000014", pin: "482615" });
+    await other.go("POST", "/api/signup", { name: "Omkar", phone: "9000000015", pin: "482615" });
+    assert.equal((await guest.go("PUT", "/api/waits", { add: [p.id] })).status, 401);
+    assert.deepEqual((await w.go("PUT", "/api/waits", { add: [p.id, p.id, "nothing-like-this"] })).waits, [p.id]);
+    await w.go("PUT", "/api/waits", { add: [p.id] });
+    assert.deepEqual([await mine(), await mine(other)], [[p.id], []]);
+    assert.equal((await admin.go("GET", "/api/admin/all")).waiting[p.id], 1);
+    assert.equal((await guest.go("GET", "/api/shop")).waiting, undefined);
+    assert.deepEqual((await w.go("PUT", "/api/waits", { drop: [p.id] })).waits, []);
+    // What the owner takes out of an order is waited for too, and not any more once it was ordered.
+    const first = (await w.go("POST", "/api/orders", { items: [{ id: p.id, qty: 1 }, { id: q.id, qty: 1 }] })).order;
+    await admin.go("PUT", "/api/admin/orders/" + first.no, { lack: p.id, have: 0, total: first.total });
+    await admin.go("PUT", "/api/admin/orders/" + first.no, { verified: true });
+    assert.deepEqual(await mine(), [p.id]);
+    await admin.go("POST", "/api/admin/bulk", { ids: [p.id], action: "in" });
+    await w.go("POST", "/api/orders", { items: [{ id: q.id, qty: 1 }] });
+    assert.deepEqual(await mine(), [p.id]);
+    await w.go("POST", "/api/orders", { items: [{ id: p.id, qty: 1 }] });
+    assert.deepEqual(await mine(), []);
+  });
+  await test("delivery time: shown to customers, the last order time never after it", async () => {
+    const times = async () => { const { shop } = await admin.go("GET", "/api/admin/all"); return [shop.deliver_at, shop.order_by]; }, set = (x) => admin.go("PUT", "/api/admin/shop", x);
+    assert.deepEqual(await times(), ["19:30", "18:30"]);
+    for (const x of [{ deliver_at: "19:30", order_by: "20:00" }, { deliver_at: "25:00" }, { deliver_at: "19:30", order_by: "x" }]) assert.equal((await set(x)).status, 400);
+    await set({ deliver_at: "", order_by: "18:00" });
+    assert.deepEqual(await times(), ["", ""]);
+    await set({ deliver_at: "19:30", order_by: "18:30" });
+    await set({});
+    assert.deepEqual(await times(), ["19:30", "18:30"]);
+  });
   await test("delivery charge: ₹4 on orders we deliver, none when collected, owner can change it", async () => {
     const p = P[5], items = [{ id: p.id, qty: 2 }], f = new Browser(), go = (x) => f.go("POST", "/api/orders", { items, address: "12 Temple Road, Pune", ...x });
     await f.go("POST", "/api/signup", { name: "Farah", phone: "9000000003", pin: "482615" });
@@ -503,7 +535,7 @@ try {
   });
   await test("backup gives every row, but no login or alert keys", async () => {
     const { tables, make, images } = await admin.go("GET", "/api/admin/backup");
-    assert.deepEqual(tables, ["shop", "categories", "products", "users", "orders", "ledger"]);
+    assert.deepEqual(tables, ["shop", "categories", "products", "users", "orders", "ledger", "waits"]);
     assert.ok(images.length >= 2 && make.some((m) => m.name === "orders_key") && make[0].type === "table");
     await admin.go("GET", "/api/admin/push"); // makes the alert key
     assert.ok(!(await admin.go("GET", "/api/admin/backup?table=shop")).rows.some((r) => r.key === "push_key"));
@@ -599,7 +631,7 @@ try {
     }
     const all = (await admin.go("GET", "/api/admin/orders")).orders.filter((o) => o.phone === "9123456780").map((o) => o.no);
     assert.deepEqual(seen, all);
-    assert.equal((await admin.go("GET", "/api/admin/customers?skip=1")).customers.length, 7);
+    assert.equal((await admin.go("GET", "/api/admin/customers?skip=1")).customers.length, 9);
   });
   await test("log out works, and nobody can delete an account", async () => {
     const old = { ...a.jar };
